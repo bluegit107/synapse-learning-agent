@@ -82,7 +82,7 @@ def test_delete_document_removes_its_outputs_but_keeps_shared_concepts(db, clien
     """자료 지우기 — 원자문서·카드는 함께, 개념은 이 자료에서만 쓰이던 것만, 파일은 아무도 안 쓸 때만."""
     from datetime import UTC, datetime
 
-    from app.models import AtomicDocument, Card, Entity, Mention
+    from app.models import AtomicDocument, Card, ConceptCandidate, Entity, Mention
 
     h, me = _login(client, db)
     f = tmp_path / "a.pdf"
@@ -98,6 +98,8 @@ def test_delete_document_removes_its_outputs_but_keeps_shared_concepts(db, clien
                 Mention(atomic_id=atoms[1].id, entity_id=shared.id),
                 Card(user_id=me.id, atomic_id=atoms[0].id, card_type="recall", question="q", answer="a",
                      source_ids=[atoms[0].id], due=datetime.now(UTC))])
+    cand = ConceptCandidate(user_id=me.id, norm_key="shared", display="shared", atomic_ids=[atoms[0].id, atoms[1].id])
+    db.add(cand)
     db.commit()
     ids = (a.id, atoms[0].id, only_a.id, shared.id, b.id)
 
@@ -109,6 +111,8 @@ def test_delete_document_removes_its_outputs_but_keeps_shared_concepts(db, clien
     assert db.query(Card).filter_by(atomic_id=ids[1]).count() == 0
     assert db.get(Entity, ids[2]) is None and db.get(Entity, ids[3]) is not None
     assert db.get(SourceDocument, ids[4]) is not None
+    # 개념 후보 집계에서도 지운 원자문서가 빠진다 — 남으면 다음 자료 처리가 외래 키 위반으로 실패했다
+    assert db.get(ConceptCandidate, cand.id).atomic_ids == [atoms[1].id]
     assert not f.exists()
     assert client.delete(f"/documents/{ids[0]}", headers=h).status_code == 404
 

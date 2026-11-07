@@ -12,7 +12,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from app.agents.pipeline import is_active
-from app.models import AtomicDocument, Entity, Mention, NodeMetric, SourceDocument
+from app.models import AtomicDocument, ConceptCandidate, Entity, Mention, NodeMetric, SourceDocument
 
 
 class Busy(Exception):
@@ -38,6 +38,13 @@ def delete_document(db: Session, user_id: UUID, source_id: UUID) -> None:
     if orphans:
         db.execute(update(Entity).where(Entity.canonical_id.in_(orphans)).values(canonical_id=None))
         db.execute(delete(Entity).where(Entity.id.in_(orphans)))
+    # 개념 후보 집계(atomic_ids는 배열이라 외래 키가 없다) — 지운 원자문서를 빼 둔다. 남겨 두면 다음 자료의 승격 게이트가
+    # 사라진 원자문서에 연결을 만들려다 처리 전체가 실패했다(2026-11-08, mentions 외래 키 위반)
+    if atom_ids:
+        gone_atoms = set(atom_ids)
+        for c in db.scalars(select(ConceptCandidate).where(ConceptCandidate.user_id == user_id)):
+            if c.atomic_ids and gone_atoms.intersection(c.atomic_ids):
+                c.atomic_ids = [a for a in c.atomic_ids if a not in gone_atoms]
     # 그래프 지표 캐시(외래 키 없음) — 사라진 노드의 행을 치운다
     gone = orphans + atom_ids
     if gone:

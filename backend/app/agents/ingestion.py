@@ -826,9 +826,12 @@ def _gate(
     # 누적: 다른 문서에서 이미 센 원자문서 + 이 문서에서 찾은 원자문서
     merged: dict[str, Candidate] = {}
     this_doc_atoms = {a.id for a in atoms}
+    # 지난 집계가 가리키는 원자문서 중 지금 남아 있는 것만 — 지운 자료의 원자문서가 남아 있으면 연결이 외래 키 위반으로 실패한다
+    prior_all = {i for k in local if (pc := stored.get(k)) for i in (pc.atomic_ids or [])} - this_doc_atoms
+    alive = set(db.scalars(select(AtomicDocument.id).where(AtomicDocument.id.in_(prior_all)))) if prior_all else set()
     for key, c in local.items():
         prior = stored.get(key)
-        prior_ids = [i for i in (prior.atomic_ids if prior else []) if i not in this_doc_atoms]
+        prior_ids = [i for i in (prior.atomic_ids if prior else []) if i not in this_doc_atoms and i in alive]
         ids = prior_ids + [id_of[i] for i in c.atom_indices]
         merged[key] = Candidate(key, prior.display if prior else c.display, ids, c.in_heading or bool(prior and prior.in_heading), c.origins)
     pinned = {k for k, c in stored.items() if c.pinned}
