@@ -1,0 +1,84 @@
+# 배포용 전체 스택 — 소스 마운트 없이 빌드된 이미지만으로 뜬다.
+# Windows Docker Desktop으로 이미지를 옮겨 실행할 때 쓰는 파일이다(scripts/export-images.sh가 dist/로 복사).
+#
+#   빌드(Linux):   docker compose -f docker-compose.deploy.yml build
+#   실행:          docker compose -f docker-compose.deploy.yml --env-file deploy/deploy.env up -d --wait
+#   종료:          docker compose -f docker-compose.deploy.yml down
+#
+# 개발용 docker-compose.yml과 프로젝트 이름·볼륨을 분리했다 — 실사용 DB를 덮지 않는다.
+# 포트는 127.0.0.1에만 연다(Docker Desktop 기본값 0.0.0.0이면 같은 LAN에서 API가 열린다).
+# DB 포트는 아예 열지 않는다 — 백엔드는 compose 내부 네트워크로 접근한다.
+# 개발 스택과 8000/3001이 겹치므로 둘을 동시에 띄우지 않는다. 자동 재시작도 끈다(재부팅 후 개발 포트 점유 방지).
+name: synapse-deploy
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: synapse
+      POSTGRES_PASSWORD: synapse
+      POSTGRES_DB: synapse
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U synapse"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  backend:
+    image: synapse-backend:local
+    build: {context: ./backend, target: runtime}
+    depends_on:
+      db: {condition: service_healthy}
+    # deploy.env의 나머지 키(GOOGLE_*·FRONTEND_URL·PASSWORD_AUTH·로컬 모델 LLM_BASE_URL_* 등)를 그대로 넘긴다 — 2026-10-09 전에는
+    # 아래 environment에 적힌 키만 들어가 구글 로그인·FRONTEND_URL이 배포판에서 무시됐다. 아래 environment가 우선한다.
+    env_file:
+      - path: deploy/deploy.env
+        required: false
+    extra_hosts: ["host.docker.internal:host-gateway"]   # 데스크탑 Ollama(로컬 모델)에 닿는 주소
+    environment:
+      DATABASE_URL: postgresql+psycopg://synapse:synapse@db:5432/synapse
+      STORAGE_DIR: /data/storage
+      # 기본은 MOCK_MODE=1(키 없이 전 기능 mock). 실제 OpenRouter로 돌리려면 deploy.env에서
+      # MOCK_MODE=0, OPENROUTER_API_KEY=... 를 넣는다.
+      MOCK_MODE: ${MOCK_MODE:-1}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set in deploy.env (start.bat generates one)}
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3001}
+    ports: ["127.0.0.1:8000:8000"]
+    volumes: ["storage:/data/storage"]
+
+  frontend:
+    image: synapse-frontend:local
+    build:
+      context: ./frontend
+      args:
+        NEXT_PUBLIC_API_BASE: ${NEXT_PUBLIC_API_BASE:-http://localhost:8000}
+    depends_on:
+      backend: {condition: service_healthy}
+    ports: ["127.0.0.1:3001:3001"]
+
+  # 외부 공개 — Cloudflare Tunnel. 공유기 포트·방화벽을 열지 않는다. `--profile tunnel`로만 뜬다.
+  # 공개 주소(app.<도메인> → http://frontend:3001, api.<도메인> → http://backend:8000)는 Cloudflare 대시보드의 터널 설정에서 정한다.
+  cloudflared:
+    image: cloudflare/cloudflared:2026.9.1   # 검증한 버전으로 고정(2026-10-09). 올릴 때는 확인
+    profiles: ["tunnel"]
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}   # 비어 있으면 cloudflared만 실패한다(다른 서비스는 그대로) — deploy.env에 넣는다
+    depends_on:
+      backend: {condition: service_healthy}
+      frontend: {condition: service_started}
+
+volumes:
+  pgdata:
+  storage:
+
+# 브리지 대역을 고정한다 — Docker가 자동으로 192.168.0.0/20을 잡아 Wi-Fi(192.168.0.0/23)와 겹치면 호스트에서 DB(5433)에
+# 닿지 않는다(2026-10-02 실제로 겪음: 포트는 열리는데 응답 없음). 다른 브리지(172.17~21)와도 겹치지 않는 대역.
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24

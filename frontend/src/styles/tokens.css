@@ -1,0 +1,147 @@
+/* 의미 토큰 — 컴포넌트는 오직 --syn-* 만 참조한다.
+   한 의미 = 한 색(2026-10-25): 주 행동·선택 = 크림슨 · 취약/다시/틀림 = 빨강 · 복습할 때/주의 = 호박 · 학습 중/쉬움 = 파랑 ·
+   익숙함/좋음/맞음/완료 = 초록 · 아직 모름·고요한 것 = 회색. 같은 의미에 다른 색을 쓰지 않는다.
+   브랜드가 확정되면 brand.css의 원시값만 바꾼다. 이 파일의 이름은 유지된다.
+   아이보리(무채색 쪽) + 크림슨 포인트. 뉴모피즘은 (2026-10-25)에서 미니멀로 바꿨다 — 토큰 이름은 그대로. */
+
+@import "./brand.css";
+
+:root {
+  /* ===== 표면 — 미니멀(2026-10-25): 바탕 위에 한 단계 밝은 표면 + 가는 선. 깊이는 거의 쓰지 않는다 ===== */
+  --syn-bg:            var(--raw-gray-100);
+  --syn-bg-subtle:     var(--raw-gray-100);
+  --syn-surface:       var(--raw-gray-50);
+  --syn-surface-hover: var(--raw-gray-50);
+  --syn-well:          var(--raw-neu-well);    /* 입력칸·트랙 바닥(바탕보다 한 단계 어둡게) */
+  --syn-border:        var(--raw-gray-200);
+  --syn-border-strong: var(--raw-gray-300);
+
+  /* ===== 깊이 — 이름은 옛 뉴모픽 그대로 두고 값만 미니멀로: 떠 있음 = 가는 테두리(+떠 있는 창만 옅은 그림자),
+     오목함(입력칸·우물·선택된 줄) = 안쪽 가는 선 ===== */
+  --syn-raise-sm:  0 0 0 1px var(--syn-border);
+  --syn-raise:     0 0 0 1px var(--syn-border), 0 1px 2px rgb(0 0 0 / 0.04);
+  --syn-raise-lg:  0 0 0 1px var(--syn-border), 0 12px 32px rgb(0 0 0 / 0.08);
+  --syn-raise-hover: 0 0 0 1px var(--syn-border-strong), 0 2px 8px rgb(0 0 0 / 0.06);
+  --syn-inset-sm:  inset 0 0 0 1px var(--syn-border);
+  --syn-inset:     inset 0 0 0 1px var(--syn-border-strong);
+  --syn-flat:      0 0 0 transparent, 0 0 0 transparent;   /* 그림자 전환 애니메이션의 기준점 */
+
+  /* ===== 텍스트 ===== */
+  --syn-text:          var(--raw-gray-900);
+  --syn-text-muted:    var(--raw-gray-500);
+  --syn-text-faint:    var(--raw-gray-400);
+  --syn-text-inverse:  var(--raw-white);
+
+  /* ===== 액션 ===== */
+  --syn-action:        var(--raw-crimson-500);   /* 주 버튼·선택 = 크림슨. 학습 상태에는 쓰지 않는다 */
+  --syn-action-hover:  var(--raw-crimson-600);
+  --syn-action-soft:   var(--raw-crimson-50);
+  --syn-action-glow:   rgb(180 50 44 / 0.10);
+  --syn-focus-ring:    rgb(180 50 44 / 0.45);
+
+  /* ===== 학습 상태 — 가장 강한 채널 ===== */
+  --syn-state-weak:       var(--raw-red-500);     /* 취약 */
+  --syn-state-isolated:   var(--raw-red-700);     /* 고립 — 취약보다 진하게 */
+  --syn-state-due:        var(--raw-amber-500);   /* 복습 필요 */
+  --syn-state-learning:   var(--raw-blue-500);    /* 학습 중 — 복습했지만 아직 익숙해지기 전 */
+  --syn-state-mastered:   var(--raw-green-600);   /* 익숙함 — 진척 막대·평가 '좋음'과 같은 초록(한 의미 한 색) */
+  --syn-state-unlearned:  var(--raw-gray-300);    /* 미학습 — 외곽선만 */
+
+  /* ===== 퀴즈 피드백 — 관습색 ===== */
+  --syn-correct:       var(--raw-green-600);
+  --syn-correct-bg:    var(--raw-green-50);
+  --syn-incorrect:     var(--raw-red-500);
+  --syn-incorrect-bg:  var(--raw-red-50);
+
+  /* ===== 복습 평가 4버튼 — Anki 관습(다시=적, 어려움=회, 좋음=녹, 쉬움=청). 같은 모양, 색만 다르게 ===== */
+  --syn-rate-again:    var(--raw-red-500);
+  --syn-rate-hard:     var(--raw-gray-500);
+  --syn-rate-good:     var(--raw-green-600);
+  --syn-rate-easy:     var(--raw-blue-500);
+
+  /* ===== 간선 — 색이 아니라 명도/스타일로 구분 ===== */
+  --syn-edge:            var(--raw-gray-400);
+  --syn-edge-requires:   var(--raw-gray-600);
+  --syn-edge-related:    var(--raw-gray-300);
+  --syn-edge-cross:      var(--raw-gray-300);   /* 점선 + 낮은 투명도 */
+  --syn-edge-contradicts: var(--raw-red-500);
+  --syn-edge-dim:        0.25;                  /* 포커스 시 비관련 간선 투명도 */
+
+  /* ===== 클러스터 ===== */
+  --syn-cluster-watermark: var(--raw-gray-200);
+  --syn-cluster-boundary:  var(--raw-gray-200);
+
+  /* ===== 출처 신뢰도 — 태그 칩 ===== */
+  --syn-src-high:      var(--raw-gray-700);     /* 교재·논문 */
+  --syn-src-medium:    var(--raw-gray-500);     /* 강의노트 */
+  --syn-src-low:       var(--raw-amber-500);    /* 웹 */
+  --syn-src-user:      var(--raw-violet-500);   /* 사용자 발상 */
+
+  /* ===== HITL 제안 — 확정된 것과 구분 ===== */
+  --syn-suggestion:    var(--raw-amber-500);
+  --syn-suggestion-bg: var(--raw-amber-50);
+  /* 도우미(에이전트)가 쓴 것 — 원문 위 도우미 메모·녹음 출처. 사람이 쓴 필기와 한눈에 갈리게 보라 */
+  --syn-agent:         var(--raw-violet-500);
+  --syn-agent-bg:      var(--raw-violet-50);
+  --syn-reader-highlight: var(--raw-amber-500-a40);  /* 원문 뷰어에서 인용·개념 위치를 잠깐 밝힌다 */
+
+  /* ===== 근거 없음 — error 아님 ===== */
+  --syn-nogrounding:    var(--raw-gray-600);
+  --syn-nogrounding-bg: var(--raw-gray-100);
+
+  /* ===== 모션 — Apple 휴먼 인터페이스 감각: 짧게, 감속으로 끝나게, 튀지 않게 ===== */
+  --syn-idp-google-blue:   var(--raw-google-blue);
+  --syn-idp-google-green:  var(--raw-google-green);
+  --syn-idp-google-yellow: var(--raw-google-yellow);
+  --syn-idp-google-red:    var(--raw-google-red);
+
+  /* 학습 진척 막대(취약 → 새 카드 → 학습 중 → 익숙함, 이 순서 고정). dataviz 검증: 이웃 쌍 CVD ΔE ≥ 13.9 통과,
+     표면 대비 3:1 미만(주황·초록) → 막대에는 항상 숫자 라벨·범례를 함께 둔다. 그래프 노드의 '마스터'(조용한 회색)와 별개 */
+  --syn-progress-weak:     var(--raw-red-500);
+  --syn-progress-new:      var(--raw-gray-400);    /* 새 카드 = 아직 모름(회색) — 호박은 '복습할 때'만 */
+  --syn-progress-learning: var(--raw-blue-500);
+  --syn-progress-mature:   var(--raw-green-600);
+  --syn-chart-forecast:    var(--raw-blue-600);   /* 복습 예보(단일 계열) */
+
+  /* 할 일 우선순위: 긴급은 브랜드 크림슨, 그 아래는 관습색. 색만으로 구분하지 않는다 — 깃발 개수·라벨을 함께 */
+  --syn-priority-4: var(--raw-crimson-500);
+  --syn-priority-3: var(--raw-amber-500);
+  --syn-priority-2: var(--raw-blue-500);
+  --syn-priority-1: var(--raw-gray-400);
+
+  --syn-icon-search: var(--raw-icon-search);
+  --syn-brand-mark:  var(--raw-brand-mark);
+
+  --syn-dur-fast:   140ms;   /* 누름·호버 */
+  --syn-dur-base:   240ms;   /* 토글·펼침 */
+  --syn-dur-slow:   420ms;   /* 패널 슬라이드·노드군 펼침 */
+  --syn-dur-page:   320ms;   /* 페이지 전환 */
+  --syn-ease:       cubic-bezier(0.22, 1, 0.36, 1);      /* 기본 감속 */
+  --syn-ease-spring: cubic-bezier(0.32, 0.72, 0, 1);     /* 시트·패널 — iOS 시트 곡선 */
+  --syn-ease-inout: cubic-bezier(0.65, 0, 0.35, 1);
+
+  /* ===== 타이포 ===== */
+  --syn-font:       var(--raw-font-ui);
+  --syn-font-serif: var(--raw-font-serif);   /* 제목·개념명·문서 제목에만 */
+  --syn-font-mono:  var(--raw-font-mono);
+
+  --syn-radius-sm:  var(--raw-radius-sm);
+  --syn-radius:     var(--raw-radius);
+  --syn-radius-lg:  var(--raw-radius-lg);
+  --syn-radius-pill: 999px;
+}
+
+/* 다크 — 원시 팔레트(brand.css)가 대부분을 바꾼다. 여기는 값이 박힌 것만 */
+:root[data-theme="dark"] {
+  --syn-action-glow:   rgb(196 68 59 / 0.14);
+  --syn-raise:     0 0 0 1px var(--syn-border), 0 1px 2px rgb(0 0 0 / 0.2);
+  --syn-raise-lg:  0 0 0 1px var(--syn-border), 0 12px 32px rgb(0 0 0 / 0.35);
+  --syn-raise-hover: 0 0 0 1px var(--syn-border-strong), 0 2px 8px rgb(0 0 0 / 0.25);
+  --syn-focus-ring:    rgb(208 87 77 / 0.55);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --syn-dur-fast: 0ms; --syn-dur-base: 0ms; --syn-dur-slow: 0ms; --syn-dur-page: 0ms;
+  }
+}

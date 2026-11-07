@@ -1,0 +1,58 @@
+# 푸시·PR마다 백엔드(ruff + pytest, 테스트 전용 Postgres)와 프론트(lint·타입·테스트·i18n·빌드)를 검사한다.
+# 모델은 mock이라 과금 0. 로컬에서 같은 검사: make lint && make test / cd frontend && npm run check
+name: ci
+
+on:
+  push:
+    branches: [main, "refactor/**", "feature/**"]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: synapse
+          POSTGRES_PASSWORD: synapse
+          POSTGRES_DB: synapse
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U synapse" --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      # conftest가 synapse_test를 만들고 마이그레이션한다
+      DATABASE_URL: postgresql+psycopg://synapse:synapse@localhost:5432/synapse
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.2.0   # 이 액션은 v10 같은 움직이는 주 버전 태그가 없다
+        with:
+          version: "0.13.5"
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - run: uv sync --frozen
+      - run: uv run ruff check .
+      - run: uv run pytest -q
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run check
+      - run: npm run build

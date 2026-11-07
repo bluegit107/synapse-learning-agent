@@ -1,0 +1,61 @@
+# 기본은 DB만 띄우고 백엔드는 호스트에서 돌린다(빠른 반복).
+# 호스트 파이썬 환경이 말썽이면: docker compose --profile containerized up
+#
+# 포트 선택 근거: Dify가 기본으로 5432/80/3000을 쓰는 경우가 있어 충돌을 피해 5433/8000/3001로 잡았다.
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: synapse
+      POSTGRES_PASSWORD: synapse
+      POSTGRES_DB: synapse
+    ports: ["5433:5432"]
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U synapse"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    profiles: ["containerized"]
+    build: {context: ./backend, target: runtime}
+    depends_on:
+      db: {condition: service_healthy}
+    environment:
+      DATABASE_URL: postgresql+psycopg://synapse:synapse@db:5432/synapse
+      # 컨테이너에서 호스트의 Ollama/llama.cpp를 부른다.
+      OLLAMA_BASE_URL: http://host.docker.internal:11434
+      LLAMACPP_BASE_URL: http://host.docker.internal:8081
+    env_file: [.env]
+    ports: ["8000:8000"]
+    volumes:
+      - ./backend:/app
+      - ./storage:/app/storage
+    extra_hosts: ["host.docker.internal:host-gateway"]   # Linux에서 필수
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+
+  # 호스트 파이썬 없이 테스트: make test-docker (개발 도구가 든 dev 단계 이미지)
+  backend-test:
+    profiles: ["test"]
+    build: {context: ./backend, target: dev}
+    depends_on:
+      db: {condition: service_healthy}
+    environment:
+      DATABASE_URL: postgresql+psycopg://synapse:synapse@db:5432/synapse
+    env_file:
+      - path: .env
+        required: false
+    volumes: ["./backend:/app"]
+    command: python -m pytest -q   # 테스트 DB(synapse_test)는 conftest가 만들고 올린다
+
+volumes:
+  pgdata:
+
+# 브리지 대역을 고정한다 — Docker가 자동으로 192.168.0.0/20을 잡아 Wi-Fi(192.168.0.0/23)와 겹치면 호스트에서 DB(5433)에
+# 닿지 않는다(2026-10-02 실제로 겪음: 포트는 열리는데 응답 없음). 다른 브리지(172.17~21)와도 겹치지 않는 대역.
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.29.0.0/24

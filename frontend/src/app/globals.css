@@ -1,0 +1,18 @@
+/* 스타일 진입점 — 레이어 순서가 곧 우선순위다(뒤가 이긴다).
+   theme   Tailwind 테마 변수 + 우리 토큰(styles/theme.css)
+   legacy 화면 CSS(styles/legacy.css) — 처음 뉴모픽으로 쓰고 (2026-10-25)에 토큰 값만 미니멀로 바꿨다
+   utilities  Tailwind 유틸리티 — 위 막대·설정·복습 허브처럼 Tailwind로 쓴 조각. legacy보다 뒤라 옛 규칙이 덮지 못한다
+   Tailwind의 preflight(기본 초기화)는 넣지 않는다 — legacy 화면의 제목·여백·목록이 바뀐다. Tailwind로 쓴 조각은 뿌리에 data-ui를
+   달고 styles/ui-reset.css(그 아래에서만 도는 초기화)를 받는다. data-ui 안에서는 legacy 클래스가 초기화에 밀린다(섞지 않는다). */
+@layer theme, base, legacy, components, utilities;
+
+/* 글꼴(OFL) — 둘 다 글자 범위별로 쪼갠 파일이라 화면에 나온 글자의 조각만 받는다. 외부 서버 요청 없음(자체 호스팅).
+   본문 Pretendard, 제목·설명 Noto Serif KR. 옛 화면은 "Pretendard"(가변 아님)를 찾으므로 영향받지 않는다 */
+@import "pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css";
+@import "@fontsource-variable/noto-serif-kr/index.css";
+
+@import "tailwindcss/theme.css" layer(theme);
+@import "../styles/theme.css";
+@import "../styles/legacy.css" layer(legacy);
+@import "../styles/ui-reset.css";   /* 새 화면([data-ui]) 전용 초기화 — components 레이어 */
+@import "tailwindcss/utilities.css" layer(utilities);

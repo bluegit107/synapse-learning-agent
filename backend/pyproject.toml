@@ -1,0 +1,68 @@
+[project]
+name = "synapse-backend"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "fastapi>=0.115",
+  "uvicorn[standard]>=0.32",
+  "sqlalchemy>=2.0",
+  "alembic>=1.14",
+  "psycopg[binary]>=3.2",
+  "pgvector>=0.3",
+  "pydantic[email]>=2.9",
+  "pydantic-settings>=2.6",
+  "python-multipart>=0.0.12",
+  # 인증
+  "argon2-cffi>=23.1",
+  "pyjwt>=2.10",
+  # LLM 게이트웨이 — httpx만 쓴다. 벤더 SDK를 넣지 않는 이유는 ADR 참조.
+  "httpx>=0.28",
+  # 학습공학 (재구현 금지)
+  "fsrs>=5.0",
+  # 검색: 임베딩/재랭킹은 HTTP 뒤의 로컬 런타임이 담당한다.
+  #   torch/FlagEmbedding을 직접 의존에 넣지 않는 이유 = Arch 계열 설치 실패 지점 회피.
+  # 그래프
+  "python-igraph>=0.11",
+  "leidenalg>=0.10",
+  "numpy>=1.26",   # core/hierarchy(kNN·중심 벡터). 이전에는 keybert를 통해 간접 설치됐다
+  # 추출: 통계 키프레이즈(core/extract, YAKE식)는 외부 의존성이 없다 — keybert(→ sentence-transformers → torch,
+  # venv 약 5GB)와 미사용 spacy를 뺐다(2026-09-26 경량화)
+  # 언어 감지 — 인제스천 맨 앞 단계
+  "lingua-language-detector>=2.0",
+  # 파싱
+  "pypdf>=5.1",
+  "python-docx>=1.1",
+  "pypdfium2>=5.14.0",
+  "pillow>=13.0.0",
+]
+
+# 개발 도구 — `uv sync`가 기본으로 함께 설치한다(배포 이미지는 `--no-dev`).
+[dependency-groups]
+dev = ["pytest>=8.3", "pytest-asyncio>=0.24", "ruff>=0.8"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["app*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+
+# 규칙은 ruff 기본값(0.17: F·E·B·UP·SIM·RUF·PL* 등)을 쓴다. ruff 버전은 uv.lock이 고정한다.
+[tool.ruff.lint.flake8-bugbear]
+# FastAPI의 의존성 선언은 기본값 자리에서 호출하는 것이 정해진 방식이다
+extend-immutable-calls = [
+  "fastapi.Depends", "fastapi.Query", "fastapi.Path", "fastapi.Body", "fastapi.Form",
+  "fastapi.File", "fastapi.Header", "fastapi.Cookie", "fastapi.Security",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# 다른 테스트 파일의 픽스처를 import해 쓰면 인자 이름과 겹친다(pytest 방식)
+"tests/*" = ["F811"]

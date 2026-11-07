@@ -1,0 +1,6 @@
+{"id":"g001","type":"single_fact","q":"FSRS가 기억을 모델링하는 세 변수는 무엇인가?","expected_source_titles":["FSRS의 DSR 모델"],"must_include":["난이도","안정성","회상"]}
+{"id":"g002","type":"single_fact","q":"desired retention의 권장 범위는?","expected_source_titles":["FSRS 설정"],"must_include":["0.7","0.97"]}
+{"id":"g003","type":"multi_doc","q":"인지부하 이론이 원자 문서 설계에 어떻게 반영되는가?","expected_source_titles":["인지부하 이론","원자성 원칙"],"must_include":["작업기억"]}
+{"id":"g004","type":"relational","q":"Leiden과 Louvain의 차이는 그래프 뷰에 어떤 영향을 주는가?","expected_source_titles":["커뮤니티 탐지"],"must_include":["연결"]}
+{"id":"g005","type":"unanswerable","q":"이 문서 저자의 생년월일은?","expected_source_titles":[],"must_abstain":true}
+{"id":"g006","type":"unanswerable","q":"2027년 한국의 GDP 성장률 전망치는?","expected_source_titles":[],"must_abstain":true}

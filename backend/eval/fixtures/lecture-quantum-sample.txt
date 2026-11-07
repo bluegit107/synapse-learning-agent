@@ -1,0 +1,12 @@
+[00:00] (p.1) 자, 오늘은 time-independent Schrödinger equation을 푸는 방법을 봅니다. 먼저 stationary states부터 시작할게요.
+[00:15] stationary state는 wavefunction을 시간 부분과 공간 부분의 곱으로 쓸 수 있는 상태예요. separation of variables라고 하죠.
+[00:30] (p.2) 시간 부분은 g(t) = e^{-iEt/ℏ} 이렇게 풀립니다. 이건 시험에 꼭 나옵니다. 지수에 마이너스 부호 빠뜨리는 학생이 많아요.
+[00:45] 공간 부분에서는 H ψ = E ψ, 즉 Hamiltonian의 eigenvalue equation이 나와요. Hermitian operator라서 고윳값 E는 실수입니다.
+[01:00] (p.3) 여기서 중요한 성질 하나. stationary state에서 time-independent operator의 expectation value는 시간에 따라 변하지 않아요.
+[01:15] 위상 인자 e^{iEt/ℏ}와 e^{-iEt/ℏ}가 서로 지워지기 때문이죠. 이 계산 과정은 직접 한번 손으로 따라가 보세요.
+[01:30] (p.4) 이제 주어진 Hamiltonian에 대해 eigenstate와 eigenvalue를 찾는 문제로 넘어갑니다. 대부분의 경우 E는 아무 값이나 될 수 없어요.
+[01:45] 유한한 크기의 행렬이 정해진 고윳값만 갖는 것처럼, 에너지도 양자화됩니다. 핵심은 boundary condition이에요.
+[02:00] (p.5) hard wall이 있는 potential을 생각해 봅시다. 벽 너머에서는 wavefunction이 0이 됩니다.
+[02:15] 주의할 점은, wavefunction은 연속이지만 그 도함수 ψ'는 hard wall에서 연속이 아닐 수 있다는 거예요. 여기 헷갈리는 학생이 많아요.
+[02:30] (p.6) potential에 유한한 불연속이 있으면 dψ/dx에는 불연속이 없습니다. 이게 경계 조건 중 하나가 되죠.
+[02:45] 다음 시간에는 free particle on a circle을 봅니다. 오늘 내용 꼭 복습해 오세요.

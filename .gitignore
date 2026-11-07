@@ -1,0 +1,24 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.env
+storage/
+backend/eval/results/*.json
+backend/eval/results/*.jsonl
+backend/eval/results/bench-*.md
+# 사람 판정용 검토 파일 — 강의 원문 발췌(인용 근거)가 들어 있다. 코퍼스와 같은 이유로 저장소에 올리지 않는다
+backend/eval/review/
+node_modules/
+.next/
+.DS_Store
+.run/
+dist/
+# 평가용 실문서 코퍼스 — 강의·교재 저작물이라 저장소에 올리지 않는다(README만 추적)
+backend/eval/corpus/*
+!backend/eval/corpus/README.md
+# 로컬 DB 덤프(사용자 이메일·비밀번호 해시 포함) — 저장소에 올리지 않는다
+backups/
+
+# 로컬 실행 안내 — 테스트·실사용 계정 비밀번호가 들어 있다. 저장소에 올리지 않는다
+LOCAL_RUNBOOK.md

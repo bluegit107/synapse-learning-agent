@@ -1,0 +1,91 @@
+/* 새 화면 전용 초기화 — data-ui 속성이 붙은 뿌리 아래에서만 Tailwind preflight처럼 동작한다.
+   옛 화면이 남아 있는 동안 preflight를 전역으로 켜면 옛 화면이 바뀌고, 안 켜면 브라우저 기본 모양(회색 버튼 등)과
+   legacy의 맨 요소 규칙(h1·a·table 색·여백)이 새 화면에 샌다. components 레이어라 legacy보다 이기고 utilities에는 진다.
+   옛 화면을 걷어내면(3단계 끝) 이 파일을 지우고 globals.css에서 tailwindcss/preflight.css를 켠다. */
+
+@layer components {
+  [data-ui] {
+    font-family: var(--font-sans);
+    font-size: var(--text-ui);
+    line-height: var(--text-ui--line-height);
+    color: var(--color-ink);
+    -webkit-font-smoothing: antialiased;
+    /* 한국어는 어절 단위로 줄을 바꾼다(단어 중간에서 끊지 않게). 긴 영문·주소는 넘치면 끊는다 */
+    word-break: keep-all;
+    overflow-wrap: break-word;
+  }
+
+  [data-ui] *,
+  [data-ui] ::before,
+  [data-ui] ::after {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    border: 0 solid;
+  }
+
+  [data-ui] :where(h1, h2, h3, h4, h5, h6) {
+    font-size: inherit;
+    font-weight: inherit;
+    letter-spacing: inherit;
+    color: inherit;
+  }
+
+  [data-ui] :where(a) {
+    color: inherit;
+    text-decoration: inherit;
+  }
+
+  [data-ui] :where(button, input, select, textarea, optgroup) {
+    font: inherit;
+    letter-spacing: inherit;
+    color: inherit;
+    background-color: transparent;
+    border-radius: 0;
+    opacity: 1;
+  }
+
+  [data-ui] :where(button, [role="button"]) {
+    cursor: pointer;
+  }
+
+  [data-ui] :where(button:disabled, [role="button"][aria-disabled="true"]) {
+    cursor: default;
+  }
+
+  [data-ui] ::placeholder {
+    color: var(--color-ink-faint);
+    opacity: 1;
+  }
+
+  [data-ui] :where(ol, ul, menu) {
+    list-style: none;
+  }
+
+  [data-ui] :where(img, svg, video, canvas) {
+    display: block;
+    max-width: 100%;
+  }
+
+  [data-ui] :where(img, video) {
+    height: auto;
+  }
+
+  [data-ui] :where(table) {
+    border-collapse: collapse;
+    text-indent: 0;
+  }
+
+  [data-ui] :where(th, td) {
+    text-align: inherit;
+  }
+
+  [data-ui] :focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 2px;
+  }
+
+  [data-ui] ::selection {
+    background: var(--color-accent-soft);
+  }
+}

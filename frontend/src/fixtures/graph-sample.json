@@ -1,0 +1,2841 @@
+{
+  "generated_for": "frontend fixture — not product data",
+  "schema_version": 1,
+  "computed_at": "2026-09-21T02:00:00Z",
+  "sources": [
+    {
+      "doc_id": "doc_csapp",
+      "title": "Computer Systems: A Programmer's Perspective (3rd ed.)",
+      "type": "textbook",
+      "credibility": "high",
+      "authors": "Bryant & O'Hallaron",
+      "year": 2015
+    },
+    {
+      "doc_id": "doc_hennessy",
+      "title": "Computer Architecture: A Quantitative Approach (6th ed.)",
+      "type": "textbook",
+      "credibility": "high",
+      "authors": "Hennessy & Patterson",
+      "year": 2017
+    },
+    {
+      "doc_id": "doc_osconcepts",
+      "title": "Operating System Concepts (10th ed.)",
+      "type": "textbook",
+      "credibility": "high",
+      "authors": "Silberschatz et al.",
+      "year": 2018
+    },
+    {
+      "doc_id": "doc_clrs",
+      "title": "Introduction to Algorithms (4th ed.)",
+      "type": "textbook",
+      "credibility": "high",
+      "authors": "Cormen et al.",
+      "year": 2022
+    },
+    {
+      "doc_id": "doc_tomasulo1967",
+      "title": "An Efficient Algorithm for Exploiting Multiple Arithmetic Units",
+      "type": "paper",
+      "credibility": "high",
+      "authors": "R. M. Tomasulo",
+      "year": 1967
+    },
+    {
+      "doc_id": "doc_lecture_ca_w7",
+      "title": "컴퓨터구조 7주차 강의노트",
+      "type": "lecture",
+      "credibility": "medium",
+      "authors": "담당교수",
+      "year": 2026
+    },
+    {
+      "doc_id": "doc_web_cachelatency",
+      "title": "캐시 지연 시간 실측 정리 (개인 블로그)",
+      "type": "web",
+      "credibility": "low",
+      "authors": "unknown",
+      "year": 2024
+    },
+    {
+      "doc_id": "doc_usernote_0912",
+      "title": "내 생각 정리 — 파이프라인과 스케줄링의 유사성",
+      "type": "user_note",
+      "credibility": "unverified",
+      "authors": "me",
+      "year": 2026
+    }
+  ],
+  "clusters": [
+    {
+      "cluster_id": "cs.arch",
+      "label": "컴퓨터구조",
+      "depth": 0,
+      "parent": null,
+      "size": 25,
+      "member_ids": [
+        "arch_instr_cycle",
+        "arch_pipelining",
+        "arch_pipeline_stage",
+        "arch_throughput",
+        "arch_hazard",
+        "arch_data_hazard",
+        "arch_control_hazard",
+        "arch_forwarding",
+        "arch_stall",
+        "arch_branch_pred",
+        "arch_ooo",
+        "arch_tomasulo",
+        "arch_reg_rename",
+        "arch_rob",
+        "arch_locality",
+        "arch_mem_hier",
+        "arch_cache",
+        "arch_cache_map",
+        "arch_cache_miss",
+        "arch_cache_latency",
+        "arch_vm",
+        "arch_tlb",
+        "arch_page_table",
+        "arch_amdahl",
+        "my_idea_pipeline_sched"
+      ],
+      "avg_fragility": 0.532,
+      "isolated_count": 1,
+      "label_source": "ontology"
+    },
+    {
+      "cluster_id": "cs.arch.pipeline",
+      "label": "파이프라인",
+      "depth": 1,
+      "parent": "cs.arch",
+      "size": 14,
+      "member_ids": [
+        "arch_instr_cycle",
+        "arch_pipelining",
+        "arch_pipeline_stage",
+        "arch_throughput",
+        "arch_hazard",
+        "arch_data_hazard",
+        "arch_control_hazard",
+        "arch_forwarding",
+        "arch_stall",
+        "arch_branch_pred",
+        "arch_ooo",
+        "arch_tomasulo",
+        "arch_reg_rename",
+        "arch_rob"
+      ],
+      "avg_fragility": 0.549,
+      "isolated_count": 0,
+      "label_source": "ontology"
+    },
+    {
+      "cluster_id": "cs.arch.memory",
+      "label": "메모리 계층",
+      "depth": 1,
+      "parent": "cs.arch",
+      "size": 9,
+      "member_ids": [
+        "arch_locality",
+        "arch_mem_hier",
+        "arch_cache",
+        "arch_cache_map",
+        "arch_cache_miss",
+        "arch_cache_latency",
+        "arch_vm",
+        "arch_tlb",
+        "arch_page_table"
+      ],
+      "avg_fragility": 0.487,
+      "isolated_count": 0,
+      "label_source": "ontology"
+    },
+    {
+      "cluster_id": "cs.arch.pipeline.hazard",
+      "label": "해저드",
+      "depth": 2,
+      "parent": "cs.arch.pipeline",
+      "size": 6,
+      "member_ids": [
+        "arch_hazard",
+        "arch_data_hazard",
+        "arch_control_hazard",
+        "arch_forwarding",
+        "arch_stall",
+        "arch_branch_pred"
+      ],
+      "avg_fragility": 0.725,
+      "isolated_count": 0,
+      "label_source": "ontology"
+    },
+    {
+      "cluster_id": "cs.arch.pipeline.ooo",
+      "label": "비순차 실행",
+      "depth": 2,
+      "parent": "cs.arch.pipeline",
+      "size": 4,
+      "member_ids": [
+        "arch_ooo",
+        "arch_tomasulo",
+        "arch_reg_rename",
+        "arch_rob"
+      ],
+      "avg_fragility": 1.0,
+      "isolated_count": 0,
+      "label_source": "ontology"
+    },
+    {
+      "cluster_id": "cs.arch.memory.cache",
+      "label": "캐시",
+      "depth": 2,
+      "parent": "cs.arch.memory",
+      "size": 4,
+      "member_ids": [
+        "arch_cache",
+        "arch_cache_map",
+        "arch_cache_miss",
+        "arch_cache_latency"
+      ],
+      "avg_fragility": 0.615,
+      "isolated_count": 0,
+      "label_source": "ontology"
+    },
+    {
+      "cluster_id": "cs.arch.memory.vm",
+      "label": "가상 메모리",
+      "depth": 2,
+      "parent": "cs.arch.memory",
+      "size": 3,
+      "member_ids": [
+        "arch_vm",
+        "arch_tlb",
+        "arch_page_table"
+      ],
+      "avg_fragility": 0.56,
+      "isolated_count": 0,
+      "label_source": "ontology"
+    },
+    {
+      "cluster_id": "cs.os",
+      "label": "운영체제",
+      "depth": 0,
+      "parent": null,
+      "size": 19,
+      "member_ids": [
+        "os_process",
+        "os_thread",
+        "os_context_switch",
+        "os_sched",
+        "os_preemption",
+        "os_fcfs",
+        "os_sjf",
+        "os_rr",
+        "os_mlfq",
+        "os_paging",
+        "os_page_fault",
+        "os_page_replace",
+        "os_thrashing",
+        "os_race",
+        "os_critical",
+        "os_mutex",
+        "os_semaphore",
+        "os_deadlock",
+        "os_rtos"
+      ],
+      "avg_fragility": 0.505,
+      "isolated_count": 1,
+      "label_source": "ontology"
+    },
+    {
+      "cluster_id": "cs.os.sched",
+      "label": "스케줄링",
+      "depth": 1,
+      "parent": "cs.os",
+      "size": 6,
+      "member_ids": [
+        "os_sched",
+        "os_preemption",
+        "os_fcfs",
+        "os_sjf",
+        "os_rr",
+        "os_mlfq"
+      ],
+      "avg_fragility": 0.45,
+      "isolated_count": 0,
+      "label_source": "ontology"
+    },
+    {
+      "cluster_id": "cs.os.mem",
+      "label": "메모리 관리",
+      "depth": 1,
+      "parent": "cs.os",
+      "size": 4,
+      "member_ids": [
+        "os_paging",
+        "os_page_fault",
+        "os_page_replace",
+        "os_thrashing"
+      ],
+      "avg_fragility": 0.698,
+      "isolated_count": 0,
+      "label_source": "ontology"
+    },
+    {
+      "cluster_id": "cs.os.conc",
+      "label": "동시성",
+      "depth": 1,
+      "parent": "cs.os",
+      "size": 5,
+      "member_ids": [
+        "os_race",
+        "os_critical",
+        "os_mutex",
+        "os_semaphore",
+        "os_deadlock"
+      ],
+      "avg_fragility": 0.582,
+      "isolated_count": 0,
+      "label_source": "ontology"
+    },
+    {
+      "cluster_id": "cs.os.sched.algo",
+      "label": "스케줄링 알고리즘",
+      "depth": 2,
+      "parent": "cs.os.sched",
+      "size": 4,
+      "member_ids": [
+        "os_fcfs",
+        "os_sjf",
+        "os_rr",
+        "os_mlfq"
+      ],
+      "avg_fragility": 0.45,
+      "isolated_count": 0,
+      "label_source": "ontology"
+    },
+    {
+      "cluster_id": "cs.os.mem.paging",
+      "label": "페이징",
+      "depth": 2,
+      "parent": "cs.os.mem",
+      "size": 4,
+      "member_ids": [
+        "os_paging",
+        "os_page_fault",
+        "os_page_replace",
+        "os_thrashing"
+      ],
+      "avg_fragility": 0.698,
+      "isolated_count": 0,
+      "label_source": "ontology"
+    },
+    {
+      "cluster_id": "cs.os.conc.sync",
+      "label": "동기화",
+      "depth": 2,
+      "parent": "cs.os.conc",
+      "size": 4,
+      "member_ids": [
+        "os_critical",
+        "os_mutex",
+        "os_semaphore",
+        "os_deadlock"
+      ],
+      "avg_fragility": 0.615,
+      "isolated_count": 0,
+      "label_source": "ontology"
+    },
+    {
+      "cluster_id": "cs.algo",
+      "label": "알고리즘·자료구조",
+      "depth": 0,
+      "parent": null,
+      "size": 15,
+      "member_ids": [
+        "algo_bigo",
+        "algo_worst_avg",
+        "algo_amortized",
+        "algo_dynamic_array",
+        "algo_graph_def",
+        "algo_bfs",
+        "algo_dfs",
+        "algo_topo",
+        "algo_dijkstra",
+        "algo_bellman",
+        "algo_pq",
+        "algo_heap",
+        "algo_bst",
+        "algo_balanced",
+        "algo_np"
+      ],
+      "avg_fragility": 0.45,
+      "isolated_count": 1,
+      "label_source": "ontology"
+    },
+    {
+      "cluster_id": "cs.algo.complexity",
+      "label": "복잡도",
+      "depth": 1,
+      "parent": "cs.algo",
+      "size": 5,
+      "member_ids": [
+        "algo_bigo",
+        "algo_worst_avg",
+        "algo_amortized",
+        "algo_dynamic_array",
+        "algo_np"
+      ],
+      "avg_fragility": 0.532,
+      "isolated_count": 1,
+      "label_source": "ontology"
+    },
+    {
+      "cluster_id": "cs.algo.graph",
+      "label": "그래프 알고리즘",
+      "depth": 1,
+      "parent": "cs.algo",
+      "size": 6,
+      "member_ids": [
+        "algo_graph_def",
+        "algo_bfs",
+        "algo_dfs",
+        "algo_topo",
+        "algo_dijkstra",
+        "algo_bellman"
+      ],
+      "avg_fragility": 0.34,
+      "isolated_count": 0,
+      "label_source": "ontology"
+    },
+    {
+      "cluster_id": "cs.algo.ds",
+      "label": "자료구조",
+      "depth": 1,
+      "parent": "cs.algo",
+      "size": 4,
+      "member_ids": [
+        "algo_pq",
+        "algo_heap",
+        "algo_bst",
+        "algo_balanced"
+      ],
+      "avg_fragility": 0.532,
+      "isolated_count": 0,
+      "label_source": "ontology"
+    },
+    {
+      "cluster_id": "cs.algo.graph.short",
+      "label": "최단경로",
+      "depth": 2,
+      "parent": "cs.algo.graph",
+      "size": 2,
+      "member_ids": [
+        "algo_dijkstra",
+        "algo_bellman"
+      ],
+      "avg_fragility": 0.615,
+      "isolated_count": 0,
+      "label_source": "ontology"
+    },
+    {
+      "cluster_id": "cs.algo.ds.tree",
+      "label": "트리",
+      "depth": 2,
+      "parent": "cs.algo.ds",
+      "size": 3,
+      "member_ids": [
+        "algo_heap",
+        "algo_bst",
+        "algo_balanced"
+      ],
+      "avg_fragility": 0.56,
+      "isolated_count": 0,
+      "label_source": "ontology"
+    },
+    {
+      "cluster_id": "cs.algo.complexity.amortized",
+      "label": "상각분석",
+      "depth": 2,
+      "parent": "cs.algo.complexity",
+      "size": 2,
+      "member_ids": [
+        "algo_amortized",
+        "algo_dynamic_array"
+      ],
+      "avg_fragility": 0.78,
+      "isolated_count": 0,
+      "label_source": "ontology"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "arch_instr_cycle",
+      "title": "명령어 사이클",
+      "body_md": "하나의 명령어가 인출·해독·실행·메모리·쓰기 단계를 거치는 기본 주기.",
+      "cluster_path": "cs.arch.pipeline",
+      "tags": {
+        "source": {
+          "doc_id": "doc_csapp",
+          "doc_title": "Computer Systems: A Programmer's Perspective (3rd ed.)",
+          "type": "textbook",
+          "credibility": "high",
+          "authors": "Bryant & O'Hallaron",
+          "year": 2015
+        },
+        "domain": "컴퓨터구조",
+        "subdomain": "파이프라인",
+        "topic": "파이프라인",
+        "functional": [
+          "definition"
+        ]
+      },
+      "learning": {
+        "state": "mastered",
+        "fragility": 0.12,
+        "card_count": 4,
+        "next_due": "2026-09-22T09:00:00Z"
+      },
+      "graph": {
+        "degree": 1,
+        "isolated": false
+      }
+    },
+    {
+      "id": "arch_pipelining",
+      "title": "파이프라이닝",
+      "body_md": "명령어 단계를 겹쳐 실행해 처리량을 높이는 기법. 지연시간은 줄지 않는다.",
+      "cluster_path": "cs.arch.pipeline",
+      "tags": {
+        "source": {
+          "doc_id": "doc_hennessy",
+          "doc_title": "Computer Architecture: A Quantitative Approach (6th ed.)",
+          "type": "textbook",
+          "credibility": "high",
+          "authors": "Hennessy & Patterson",
+          "year": 2017
+        },
+        "domain": "컴퓨터구조",
+        "subdomain": "파이프라인",
+        "topic": "파이프라인",
+        "functional": [
+          "definition",
+          "mechanism"
+        ]
+      },
+      "learning": {
+        "state": "mastered",
+        "fragility": 0.12,
+        "card_count": 4,
+        "next_due": "2026-09-22T09:00:00Z"
+      },
+      "graph": {
+        "degree": 4,
+        "isolated": false
+      }
+    },
+    {
+      "id": "arch_pipeline_stage",
+      "title": "파이프라인 5단계",
+      "body_md": "IF, ID, EX, MEM, WB의 고전적 5단 분할.",
+      "cluster_path": "cs.arch.pipeline",
+      "tags": {
+        "source": {
+          "doc_id": "doc_lecture_ca_w7",
+          "doc_title": "컴퓨터구조 7주차 강의노트",
+          "type": "lecture",
+          "credibility": "medium",
+          "authors": "담당교수",
+          "year": 2026
+        },
+        "domain": "컴퓨터구조",
+        "subdomain": "파이프라인",
+        "topic": "파이프라인",
+        "functional": [
+          "mechanism"
+        ]
+      },
+      "learning": {
+        "state": "due",
+        "fragility": 0.45,
+        "card_count": 3,
+        "next_due": "2026-09-22T09:00:00Z"
+      },
+      "graph": {
+        "degree": 2,
+        "isolated": false
+      }
+    },
+    {
+      "id": "arch_throughput",
+      "title": "처리량과 지연시간",
+      "body_md": "파이프라이닝이 개선하는 것은 처리량이지 개별 명령어의 지연시간이 아니다.",
+      "cluster_path": "cs.arch.pipeline",
+      "tags": {
+        "source": {
+          "doc_id": "doc_hennessy",
+          "doc_title": "Computer Architecture: A Quantitative Approach (6th ed.)",
+          "type": "textbook",
+          "credibility": "high",
+          "authors": "Hennessy & Patterson",
+          "year": 2017
+        },
+        "domain": "컴퓨터구조",
+        "subdomain": "파이프라인",
+        "topic": "파이프라인",
+        "functional": [
+          "definition",
+          "contrast"
+        ]
+      },
+      "learning": {
+        "state": "due",
+        "fragility": 0.45,
+        "card_count": 3,
+        "next_due": "2026-09-22T09:00:00Z"
+      },
+      "graph": {
+        "degree": 1,
+        "isolated": false
+      }
+    },
+    {
+      "id": "arch_hazard",
+      "title": "해저드",
+      "body_md": "파이프라인의 다음 사이클 진행을 막는 조건의 총칭.",
+      "cluster_path": "cs.arch.pipeline.hazard",
+      "tags": {
+        "source": {
+          "doc_id": "doc_hennessy",
+          "doc_title": "Computer Architecture: A Quantitative Approach (6th ed.)",
+          "type": "textbook",
+          "credibility": "high",
+          "authors": "Hennessy & Patterson",
+          "year": 2017
+        },
+        "domain": "컴퓨터구조",
+        "subdomain": "파이프라인",
+        "topic": "해저드",
+        "functional": [
+          "definition"
+        ]
+      },
+      "learning": {
+        "state": "weak",
+        "fragility": 0.78,
+        "card_count": 5,
+        "next_due": "2026-09-22T09:00:00Z"
+      },
+      "graph": {
+        "degree": 3,
+        "isolated": false
+      }
+    },
+    {
+      "id": "arch_data_hazard",
+      "title": "데이터 해저드 (RAW)",
+      "body_md": "이전 명령의 결과를 쓰기 전에 다음 명령이 읽으려 할 때 발생.",
+      "cluster_path": "cs.arch.pipeline.hazard",
+      "tags": {
+        "source": {
+          "doc_id": "doc_csapp",
+          "doc_title": "Computer Systems: A Programmer's Perspective (3rd ed.)",
+          "type": "textbook",
+          "credibility": "high",
+          "authors": "Bryant & O'Hallaron",
+          "year": 2015
+        },
+        "domain": "컴퓨터구조",
+        "subdomain": "파이프라인",
+        "topic": "해저드",
+        "functional": [
+          "definition",
+          "example"
+        ]
+      },
+      "learning": {
+        "state": "weak",
+        "fragility": 0.78,
+        "card_count": 5,
+        "next_due": "2026-09-22T09:00:00Z"
+      },
+      "graph": {
+        "degree": 4,
+        "isolated": false
+      }
+    },
+    {
+      "id": "arch_control_hazard",
+      "title": "제어 해저드",
+      "body_md": "분기 결과가 확정되기 전 다음 명령을 인출해야 해서 발생.",
+      "cluster_path": "cs.arch.pipeline.hazard",
+      "tags": {
+        "source": {
+          "doc_id": "doc_hennessy",
+          "doc_title": "Computer Architecture: A Quantitative Approach (6th ed.)",
+          "type": "textbook",
+          "credibility": "high",
+          "authors": "Hennessy & Patterson",
+          "year": 2017
+        },
+        "domain": "컴퓨터구조",
+        "subdomain": "파이프라인",
+        "topic": "해저드",
+        "functional": [
+          "definition"
+        ]
+      },
+      "learning": {
+        "state": "weak",
+        "fragility": 0.78,
+        "card_count": 5,
+        "next_due": "2026-09-22T09:00:00Z"
+      },
+      "graph": {
+        "degree": 2,
+        "isolated": false
+      }
+    },
+    {
+      "id": "arch_forwarding",
+      "title": "포워딩",
+      "body_md": "ALU 결과를 레지스터 파일을 거치지 않고 직접 전달해 RAW 스톨을 줄인다.",
+      "cluster_path": "cs.arch.pipeline.hazard",
+      "tags": {
+        "source": {
+          "doc_id": "doc_csapp",
+          "doc_title": "Computer Systems: A Programmer's Perspective (3rd ed.)",
+          "type": "textbook",
+          "credibility": "high",
+          "authors": "Bryant & O'Hallaron",
+          "year": 2015
+        },
+        "domain": "컴퓨터구조",
+        "subdomain": "파이프라인",
+        "topic": "해저드",
+        "functional": [
+          "mechanism",
+          "solution"
+        ]
+      },
+      "learning": {
+        "state": "weak",
+        "fragility": 0.78,
+        "card_count": 5,
+        "next_due": "2026-09-22T09:00:00Z"
+      },
+      "graph": {
+        "degree": 3,
+        "isolated": false
+      }
+    },
+    {
+      "id": "arch_stall",
+      "title": "스톨과 버블",
+      "body_md": "해저드 해소를 위해 빈 사이클을 삽입하는 것.",
+      "cluster_path": "cs.arch.pipeline.hazard",
+      "tags": {
+        "source": {
+          "doc_id": "doc_lecture_ca_w7",
+          "doc_title": "컴퓨터구조 7주차 강의노트",
+          "type": "lecture",
+          "credibility": "medium",
+          "authors": "담당교수",
+          "year": 2026
+        },
+        "domain": "컴퓨터구조",
+        "subdomain": "파이프라인",
+        "topic": "해저드",
+        "functional": [
+          "mechanism"
+        ]
+      },
+      "learning": {
+        "state": "due",
+        "fragility": 0.45,
+        "card_count": 3,
+        "next_due": "2026-09-22T09:00:00Z"
+      },
+      "graph": {
+        "degree": 3,
+        "isolated": false
+      }
+    },
+    {
+      "id": "arch_branch_pred",
+      "title": "분기 예측",
+      "body_md": "분기 방향을 추측해 제어 해저드의 비용을 줄인다.",
+      "cluster_path": "cs.arch.pipeline.hazard",
+      "tags": {
+        "source": {
+          "doc_id": "doc_hennessy",
+          "doc_title": "Computer Architecture: A Quantitative Approach (6th ed.)",
+          "type": "textbook",
+          "credibility": "high",
+          "authors": "Hennessy & Patterson",
+          "year": 2017
+        },
+        "domain": "컴퓨터구조",
+        "subdomain": "파이프라인",
+        "topic": "해저드",
+        "functional": [
+          "mechanism",
+          "solution"
+        ]
+      },
+      "learning": {
+        "state": "weak",
+        "fragility": 0.78,
+        "card_count": 5,
+        "next_due": "2026-09-22T09:00:00Z"
+      },
+      "graph": {
+        "degree": 3,
+        "isolated": false
+      }
+    },
+    {
+      "id": "arch_ooo",
+      "title": "비순차 실행",
+      "body_md": "의존성이 없는 명령을 프로그램 순서와 다르게 실행.",
+      "cluster_path": "cs.arch.pipeline.ooo",
+      "tags": {
+        "source": {
+          "doc_id": "doc_hennessy",
+          "doc_title": "Computer Architecture: A Quantitative Approach (6th ed.)",
+          "type": "textbook",
+          "credibility": "high",
+          "authors": "Hennessy & Patterson",
+          "year": 2017
+        },
+        "domain": "컴퓨터구조",
+        "subdomain": "파이프라인",
+        "topic": "비순차 실행",
+        "functional": [
+          "definition",
+          "mechanism"
+        ]
+      },
+      "learning": {
+        "state": "unlearned",
+        "fragility": null,
+        "card_count": 0,
+        "next_due": null
+      },
+      "graph": {
+        "degree": 4,
+        "isolated": false
+      }
+    },
+    {
+      "id": "arch_tomasulo",
+      "title": "토마술로 알고리즘",
+      "body_md": "예약 스테이션과 공통 데이터 버스로 동적 스케줄링을 구현.",
+      "cluster_path": "cs.arch.pipeline.ooo",
+      "tags": {
+        "source": {
+          "doc_id": "doc_tomasulo1967",
+          "doc_title": "An Efficient Algorithm for Exploiting Multiple Arithmetic Units",
+          "type": "paper",
+          "credibility": "high",
+          "authors": "R. M. Tomasulo",
+          "year": 1967
+        },
+        "domain": "컴퓨터구조",
+        "subdomain": "파이프라인",
+        "topic": "비순차 실행",
+        "functional": [
+          "mechanism"
+        ]
+      },
+      "learning": {
+        "state": "unlearned",
+        "fragility": null,
+        "card_count": 0,
+        "next_due": null
+      },
+      "graph": {
+        "degree": 2,
+        "isolated": false
+      }
+    },
+    {
+      "id": "arch_reg_rename",
+      "title": "레지스터 리네이밍",
+      "body_md": "WAR·WAW 거짓 의존성을 물리 레지스터 재매핑으로 제거.",
+      "cluster_path": "cs.arch.pipeline.ooo",
+      "tags": {
+        "source": {
+          "doc_id": "doc_hennessy",
+          "doc_title": "Computer Architecture: A Quantitative Approach (6th ed.)",
+          "type": "textbook",
+          "credibility": "high",
+          "authors": "Hennessy & Patterson",
+          "year": 2017
+        },
+        "domain": "컴퓨터구조",
+        "subdomain": "파이프라인",
+        "topic": "비순차 실행",
+        "functional": [
+          "mechanism",
+          "solution"
+        ]
+      },
+      "learning": {
+        "state": "unlearned",
+        "fragility": null,
+        "card_count": 0,
+        "next_due": null
+      },
+      "graph": {
+        "degree": 2,
+        "isolated": false
+      }
+    },
+    {
+      "id": "arch_rob",
+      "title": "재정렬 버퍼",
+      "body_md": "비순차로 실행하되 순차로 커밋해 정확한 예외를 보장.",
+      "cluster_path": "cs.arch.pipeline.ooo",
+      "tags": {
+        "source": {
+          "doc_id": "doc_hennessy",
+          "doc_title": "Computer Architecture: A Quantitative Approach (6th ed.)",
+          "type": "textbook",
+          "credibility": "high",
+          "authors": "Hennessy & Patterson",
+          "year": 2017
+        },
+        "domain": "컴퓨터구조",
+        "subdomain": "파이프라인",
+        "topic": "비순차 실행",
+        "functional": [
+          "mechanism"
+        ]
+      },
+      "learning": {
+        "state": "unlearned",
+        "fragility": null,
+        "card_count": 0,
+        "next_due": null
+      },
+      "graph": {
+        "degree": 2,
+        "isolated": false
+      }
+    },
+    {
+      "id": "arch_locality",
+      "title": "지역성 원리",
+      "body_md": "시간적·공간적 지역성이 캐시가 동작하는 근본 이유.",
+      "cluster_path": "cs.arch.memory",
+      "tags": {
+        "source": {
+          "doc_id": "doc_csapp",
+          "doc_title": "Computer Systems: A Programmer's Perspective (3rd ed.)",
+          "type": "textbook",
+          "credibility": "high",
+          "authors": "Bryant & O'Hallaron",
+          "year": 2015
+        },
+        "domain": "컴퓨터구조",
+        "subdomain": "메모리 계층",
+        "topic": "메모리 계층",
+        "functional": [
+          "principle"
+        ]
+      },
+      "learning": {
+        "state": "mastered",
+        "fragility": 0.12,
+        "card_count": 4,
+        "next_due": "2026-09-22T09:00:00Z"
+      },
+      "graph": {
+        "degree": 2,
+        "isolated": false
+      }
+    },
+    {
+      "id": "arch_mem_hier",
+      "title": "메모리 계층",
+      "body_md": "속도·용량·비용의 트레이드오프를 층으로 구성.",
+      "cluster_path": "cs.arch.memory",
+      "tags": {
+        "source": {
+          "doc_id": "doc_csapp",
+          "doc_title": "Computer Systems: A Programmer's Perspective (3rd ed.)",
+          "type": "textbook",
+          "credibility": "high",
+          "authors": "Bryant & O'Hallaron",
+          "year": 2015
+        },
+        "domain": "컴퓨터구조",
+        "subdomain": "메모리 계층",
+        "topic": "메모리 계층",
+        "functional": [
+          "definition"
+        ]
+      },
+      "learning": {
+        "state": "mastered",
+        "fragility": 0.12,
+        "card_count": 4,
+        "next_due": "2026-09-22T09:00:00Z"
+      },
+      "graph": {
+        "degree": 3,
+        "isolated": false
+      }
+    },
+    {
+      "id": "arch_cache",
+      "title": "캐시 메모리",
+      "body_md": "자주 쓰는 데이터를 CPU 가까이 두는 작고 빠른 저장소.",
+      "cluster_path": "cs.arch.memory.cache",
+      "tags": {
+        "source": {
+          "doc_id": "doc_csapp",
+          "doc_title": "Computer Systems: A Programmer's Perspective (3rd ed.)",
+          "type": "textbook",
+          "credibility": "high",
+          "authors": "Bryant & O'Hallaron",
+          "year": 2015
+        },
+        "domain": "컴퓨터구조",
+        "subdomain": "메모리 계층",
+        "topic": "캐시",
+        "functional": [
+          "definition"
+        ]
+      },
+      "learning": {
+        "state": "due",
+        "fragility": 0.45,
+        "card_count": 3,
+        "next_due": "2026-09-22T09:00:00Z"
+      },
+      "graph": {
+        "degree": 5,
+        "isolated": false
+      }
+    },
+    {
+      "id": "arch_cache_map",
+      "title": "캐시 사상 방식",
+      "body_md": "직접 사상, 완전 연관, 집합 연관의 트레이드오프.",
+      "cluster_path": "cs.arch.memory.cache",
+      "tags": {
+        "source": {
+          "doc_id": "doc_hennessy",
+          "doc_title": "Computer Architecture: A Quantitative Approach (6th ed.)",
+          "type": "textbook",
+          "credibility": "high",
+          "authors": "Hennessy & Patterson",
+          "year": 2017
+        },
+        "domain": "컴퓨터구조",
+        "subdomain": "메모리 계층",
+        "topic": "캐시",
+        "functional": [
+          "mechanism",
+          "contrast"
+        ]
+      },
+      "learning": {
+        "state": "weak",
+        "fragility": 0.78,
+        "card_count": 5,
+        "next_due": "2026-09-22T09:00:00Z"
+      },
+      "graph": {
+        "degree": 4,
+        "isolated": false
+      }
+    },
+    {
+      "id": "arch_cache_miss",
+      "title": "캐시 미스 3종",
+      "body_md": "강제·용량·충돌 미스.",
+      "cluster_path": "cs.arch.memory.cache",
+      "tags": {
+        "source": {
+          "doc_id": "doc_csapp",
+          "doc_title": "Computer Systems: A Programmer's Perspective (3rd ed.)",
+          "type": "textbook",
+          "credibility": "high",
+          "authors": "Bryant & O'Hallaron",
+          "year": 2015
+        },
+        "domain": "컴퓨터구조",
+        "subdomain": "메모리 계층",
+        "topic": "캐시",
+        "functional": [
+          "taxonomy"
+        ]
+      },
+      "learning": {
+        "state": "weak",
+        "fragility": 0.78,
+        "card_count": 5,
+        "next_due": "2026-09-22T09:00:00Z"
+      },
+      "graph": {
+        "degree": 3,
+        "isolated": false
+      }
+    },
+    {
+      "id": "arch_cache_latency",
+      "title": "캐시 계층별 지연시간",
+      "body_md": "L1 약 4사이클, L2 약 12사이클, 메모리 200사이클대. 출처 신뢰도 낮음.",
+      "cluster_path": "cs.arch.memory.cache",
+      "tags": {
+        "source": {
+          "doc_id": "doc_web_cachelatency",
+          "doc_title": "캐시 지연 시간 실측 정리 (개인 블로그)",
+          "type": "web",
+          "credibility": "low",
+          "authors": "unknown",
+          "year": 2024
+        },
+        "domain": "컴퓨터구조",
+        "subdomain": "메모리 계층",
+        "topic": "캐시",
+        "functional": [
+          "data"
+        ]
+      },
+      "learning": {
+        "state": "due",
+        "fragility": 0.45,
+        "card_count": 3,
+        "next_due": "2026-09-22T09:00:00Z"
+      },
+      "graph": {
+        "degree": 2,
+        "isolated": false
+      }
+    },
+    {
+      "id": "arch_vm",
+      "title": "가상 메모리",
+      "body_md": "물리 메모리를 추상화해 각 프로세스에 독립 주소공간을 제공.",
+      "cluster_path": "cs.arch.memory.vm",
+      "tags": {
+        "source": {
+          "doc_id": "doc_csapp",
+          "doc_title": "Computer Systems: A Programmer's Perspective (3rd ed.)",
+          "type": "textbook",
+          "credibility": "high",
+          "authors": "Bryant & O'Hallaron",
+          "year": 2015
+        },
+        "domain": "컴퓨터구조",
+        "subdomain": "메모리 계층",
+        "topic": "가상 메모리",
+        "functional": [
+          "definition"
+        ]
+      },
+      "learning": {
+        "state": "due",
+        "fragility": 0.45,
+        "card_count": 3,
+        "next_due": "2026-09-22T09:00:00Z"
+      },
+      "graph": {
+        "degree": 3,
+        "isolated": false
+      }
+    },
+    {
+      "id": "arch_tlb",
+      "title": "TLB",
+      "body_md": "페이지 테이블 조회를 캐싱하는 전용 하드웨어.",
+      "cluster_path": "cs.arch.memory.vm",
+      "tags": {
+        "source": {
+          "doc_id": "doc_csapp",
+          "doc_title": "Computer Systems: A Programmer's Perspective (3rd ed.)",
+          "type": "textbook",
+          "credibility": "high",
+          "authors": "Bryant & O'Hallaron",
+          "year": 2015
+        },
+        "domain": "컴퓨터구조",
+        "subdomain": "메모리 계층",
+        "topic": "가상 메모리",
+        "functional": [
+          "mechanism"
+        ]
+      },
+      "learning": {
+        "state": "weak",
+        "fragility": 0.78,
+        "card_count": 5,
+        "next_due": "2026-09-22T09:00:00Z"
+      },
+      "graph": {
+        "degree": 3,
+        "isolated": false
+      }
+    },
+    {
+      "id": "arch_page_table",
+      "title": "페이지 테이블",
+      "body_md": "가상 페이지를 물리 프레임으로 사상하는 자료구조.",
+      "cluster_path": "cs.arch.memory.vm",
+      "tags": {
+        "source": {
+          "doc_id": "doc_csapp",
+          "doc_title": "Computer Systems: A Programmer's Perspective (3rd ed.)",
+          "type": "textbook",
+          "credibility": "high",
+          "authors": "Bryant & O'Hallaron",
+          "year": 2015
+        },
+        "domain": "컴퓨터구조",
+        "subdomain": "메모리 계층",
+        "topic": "가상 메모리",
+        "functional": [
+          "mechanism"
+        ]
+      },
+      "learning": {
+        "state": "due",
+        "fragility": 0.45,
+        "card_count": 3,
+        "next_due": "2026-09-22T09:00:00Z"
+      },
+      "graph": {
+        "degree": 2,
+        "isolated": false
+      }
+    },
+    {
+      "id": "os_process",
+      "title": "프로세스",
+      "body_md": "실행 중인 프로그램의 인스턴스.",
+      "cluster_path": "cs.os",
+      "tags": {
+        "source": {
+          "doc_id": "doc_osconcepts",
+          "doc_title": "Operating System Concepts (10th ed.)",
+          "type": "textbook",
+          "credibility": "high",
+          "authors": "Silberschatz et al.",
+          "year": 2018
+        },
+        "domain": "운영체제",
+        "subdomain": null,
+        "topic": null,
+        "functional": [
+          "definition"
+        ]
+      },
+      "learning": {
+        "state": "mastered",
+        "fragility": 0.12,
+        "card_count": 4,
+        "next_due": "2026-09-22T09:00:00Z"
+      },
+      "graph": {
+        "degree": 2,
+        "isolated": false
+      }
+    },
+    {
+      "id": "os_thread",
+      "title": "스레드",
+      "body_md": "프로세스 내 실행 흐름 단위. 주소공간을 공유한다.",
+      "cluster_path": "cs.os",
+      "tags": {
+        "source": {
+          "doc_id": "doc_osconcepts",
+          "doc_title": "Operating System Concepts (10th ed.)",
+          "type": "textbook",
+          "credibility": "high",
+          "authors": "Silberschatz et al.",
+          "year": 2018
+        },
+        "domain": "운영체제",
+        "subdomain": null,
+        "topic": null,
+        "functional": [
+          "definition",
+          "contrast"
+        ]
+      },
+      "learning": {
+        "state": "mastered",
+        "fragility": 0.12,
+        "card_count": 4,
+        "next_due": "2026-09-22T09:00:00Z"
+      },
+      "graph": {
+        "degree": 2,
+        "isolated": false
+      }
+    },
+    {
+      "id": "os_context_switch",
+      "title": "문맥 교환",
+      "body_md": "CPU를 다른 프로세스에 넘길 때 상태를 저장·복원하는 과정.",
+      "cluster_path": "cs.os",
+      "tags": {
+        "source": {
+          "doc_id": "doc_osconcepts",
+          "doc_title": "Operating System Concepts (10th ed.)",
+          "type": "textbook",
+          "credibility": "high",
+          "authors": "Silberschatz et al.",
+          "year": 2018
+        },
+        "domain": "운영체제",
+        "subdomain": null,
+        "topic": null,
+        "functional": [
+          "mechanism"
+        ]
+      },
+      "learning": {
+        "state": "due",
+        "fragility": 0.45,
+        "card_count": 3,
+        "next_due": "2026-09-22T09:00:00Z"
+      },
+      "graph": {
+        "degree": 2,
+        "isolated": false
+      }
+    },
+    {
+      "id": "os_sched",
+      "title": "CPU 스케줄링",
+      "body_md": "준비 큐의 프로세스 중 다음 실행 대상을 고르는 문제.",
+      "cluster_path": "cs.os.sched",
+      "tags": {
+        "source": {
+          "doc_id": "doc_osconcepts",
+          "doc_title": "Operating System Concepts (10th ed.)",
+          "type": "textbook",
+          "credibility": "high",
+          "authors": "Silberschatz et al.",
+          "year": 2018
+        },
+        "domain": "운영체제",
+        "subdomain": "스케줄링",
+        "topic": "스케줄링",
+        "functional": [
+          "definition"
+        ]
+      },
+      "learning": {
+        "state": "due",
+        "fragility": 0.45,
+        "card_count": 3,
+        "next_due": "2026-09-22T09:00:00Z"
+      },
+      "graph": {
+        "degree": 7,
+        "isolated": false
+      }
+    },
+    {
+      "id": "os_preemption",
+      "title": "선점과 비선점",
+      "body_md": "실행 중인 프로세스를 강제로 뺏을 수 있는지 여부.",
+      "cluster_path": "cs.os.sched",
+      "tags": {
+        "source": {
+          "doc_id": "doc_osconcepts",
+          "doc_title": "Operating System Concepts (10th ed.)",
+          "type": "textbook",
+          "credibility": "high",
+          "authors": "Silberschatz et al.",
+          "year": 2018
+        },
+        "domain": "운영체제",
+        "subdomain": "스케줄링",
+        "topic": "스케줄링",
+        "functional": [
+          "contrast"
+        ]
+      },
+      "learning": {
+        "state": "due",
+        "fragility": 0.45,
+        "card_count": 3,
+        "next_due": "2026-09-22T09:00:00Z"
+      },
+      "graph": {
+        "degree": 2,
+        "isolated": false
+      }
+    },
+    {
+      "id": "os_fcfs",
+      "title": "FCFS 스케줄링",
+      "body_md": "도착 순서대로 처리. 호위 효과가 발생한다.",
+      "cluster_path": "cs.os.sched.algo",
+      "tags": {
+        "source": {
+          "doc_id": "doc_osconcepts",
+          "doc_title": "Operating System Concepts (10th ed.)",
+          "type": "textbook",
+          "credibility": "high",
+          "authors": "Silberschatz et al.",
+          "year": 2018
+        },
+        "domain": "운영체제",
+        "subdomain": "스케줄링",
+        "topic": "스케줄링 알고리즘",
+        "functional": [
+          "mechanism"
+        ]
+      },
+      "learning": {
+        "state": "mastered",
+        "fragility": 0.12,
+        "card_count": 4,
+        "next_due": "2026-09-22T09:00:00Z"
+      },
+      "graph": {
+        "degree": 2,
+        "isolated": false
+      }
+    },
+    {
+      "id": "os_sjf",
+      "title": "SJF 스케줄링",
+      "body_md": "실행시간이 짧은 것부터. 평균 대기시간 최적이나 기아 가능.",
+      "cluster_path": "cs.os.sched.algo",
+      "tags": {
+        "source": {
+          "doc_id": "doc_osconcepts",
+          "doc_title": "Operating System Concepts (10th ed.)",
+          "type": "textbook",
+          "credibility": "high",
+          "authors": "Silberschatz et al.",
+          "year": 2018
+        },
+        "domain": "운영체제",
+        "subdomain": "스케줄링",
+        "topic": "스케줄링 알고리즘",
+        "functional": [
+          "mechanism"
+        ]
+      },
+      "learning": {
+        "state": "due",
+        "fragility": 0.45,
+        "card_count": 3,
+        "next_due": "2026-09-22T09:00:00Z"
+      },
+      "graph": {
+        "degree": 3,
+        "isolated": false
+      }
+    },
+    {
+      "id": "os_rr",
+      "title": "라운드 로빈",
+      "body_md": "타임 퀀텀 단위로 순환. 응답시간이 중요할 때.",
+      "cluster_path": "cs.os.sched.algo",
+      "tags": {
+        "source": {
+          "doc_id": "doc_osconcepts",
+          "doc_title": "Operating System Concepts (10th ed.)",
+          "type": "textbook",
+          "credibility": "high",
+          "authors": "Silberschatz et al.",
+          "year": 2018
+        },
+        "domain": "운영체제",
+        "subdomain": "스케줄링",
+        "topic": "스케줄링 알고리즘",
+        "functional": [
+          "mechanism"
+        ]
+      },
+      "learning": {
+        "state": "due",
+        "fragility": 0.45,
+        "card_count": 3,
+        "next_due": "2026-09-22T09:00:00Z"
+      },
+      "graph": {
+        "degree": 3,
+        "isolated": false
+      }
+    },
+    {
+      "id": "os_mlfq",
+      "title": "다단계 피드백 큐",
+      "body_md": "우선순위 큐를 여러 개 두고 동적으로 이동.",
+      "cluster_path": "cs.os.sched.algo",
+      "tags": {
+        "source": {
+          "doc_id": "doc_osconcepts",
+          "doc_title": "Operating System Concepts (10th ed.)",
+          "type": "textbook",
+          "credibility": "high",
+          "authors": "Silberschatz et al.",
+          "year": 2018
+        },
+        "domain": "운영체제",
+        "subdomain": "스케줄링",
+        "topic": "스케줄링 알고리즘",
+        "functional": [
+          "mechanism"
+        ]
+      },
+      "learning": {
+        "state": "weak",
+        "fragility": 0.78,
+        "card_count": 5,
+        "next_due": "2026-09-22T09:00:00Z"
+      },
+      "graph": {
+        "degree": 2,
+        "isolated": false
+      }
+    },
+    {
+      "id": "os_paging",
+      "title": "페이징",
+      "body_md": "메모리를 고정 크기 페이지로 나눠 관리.",
+      "cluster_path": "cs.os.mem.paging",
+      "tags": {
+        "source": {
+          "doc_id": "doc_osconcepts",
+          "doc_title": "Operating System Concepts (10th ed.)",
+          "type": "textbook",
+          "credibility": "high",
+          "authors": "Silberschatz et al.",
+          "year": 2018
+        },
+        "domain": "운영체제",
+        "subdomain": "메모리 관리",
+        "topic": "페이징",
+        "functional": [
+          "definition"
+        ]
+      },
+      "learning": {
+        "state": "due",
+        "fragility": 0.45,
+        "card_count": 3,
+        "next_due": "2026-09-22T09:00:00Z"
+      },
+      "graph": {
+        "degree": 2,
+        "isolated": false
+      }
+    },
+    {
+      "id": "os_page_fault",
+      "title": "페이지 폴트",
+      "body_md": "참조한 페이지가 물리 메모리에 없을 때 발생하는 예외.",
+      "cluster_path": "cs.os.mem.paging",
+      "tags": {
+        "source": {
+          "doc_id": "doc_osconcepts",
+          "doc_title": "Operating System Concepts (10th ed.)",
+          "type": "textbook",
+          "credibility": "high",
+          "authors": "Silberschatz et al.",
+          "year": 2018
+        },
+        "domain": "운영체제",
+        "subdomain": "메모리 관리",
+        "topic": "페이징",
+        "functional": [
+          "mechanism"
+        ]
+      },
+      "learning": {
+        "state": "weak",
+        "fragility": 0.78,
+        "card_count": 5,
+        "next_due": "2026-09-22T09:00:00Z"
+      },
+      "graph": {
+        "degree": 3,
+        "isolated": false
+      }
+    },
+    {
+      "id": "os_page_replace",
+      "title": "페이지 교체 알고리즘",
+      "body_md": "FIFO, LRU, Optimal, Clock.",
+      "cluster_path": "cs.os.mem.paging",
+      "tags": {
+        "source": {
+          "doc_id": "doc_osconcepts",
+          "doc_title": "Operating System Concepts (10th ed.)",
+          "type": "textbook",
+          "credibility": "high",
+          "authors": "Silberschatz et al.",
+          "year": 2018
+        },
+        "domain": "운영체제",
+        "subdomain": "메모리 관리",
+        "topic": "페이징",
+        "functional": [
+          "taxonomy"
+        ]
+      },
+      "learning": {
+        "state": "weak",
+        "fragility": 0.78,
+        "card_count": 5,
+        "next_due": "2026-09-22T09:00:00Z"
+      },
+      "graph": {
+        "degree": 4,
+        "isolated": false
+      }
+    },
+    {
+      "id": "os_thrashing",
+      "title": "스래싱",
+      "body_md": "페이지 교체가 과도해 실질 작업이 진행되지 않는 상태.",
+      "cluster_path": "cs.os.mem.paging",
+      "tags": {
+        "source": {
+          "doc_id": "doc_osconcepts",
+          "doc_title": "Operating System Concepts (10th ed.)",
+          "type": "textbook",
+          "credibility": "high",
+          "authors": "Silberschatz et al.",
+          "year": 2018
+        },
+        "domain": "운영체제",
+        "subdomain": "메모리 관리",
+        "topic": "페이징",
+        "functional": [
+          "definition"
+        ]
+      },
+      "learning": {
+        "state": "weak",
+        "fragility": 0.78,
+        "card_count": 5,
+        "next_due": "2026-09-22T09:00:00Z"
+      },
+      "graph": {
+        "degree": 3,
+        "isolated": false
+      }
+    },
+    {
+      "id": "os_race",
+      "title": "경쟁 조건",
+      "body_md": "실행 순서에 따라 결과가 달라지는 상태.",
+      "cluster_path": "cs.os.conc",
+      "tags": {
+        "source": {
+          "doc_id": "doc_osconcepts",
+          "doc_title": "Operating System Concepts (10th ed.)",
+          "type": "textbook",
+          "credibility": "high",
+          "authors": "Silberschatz et al.",
+          "year": 2018
+        },
+        "domain": "운영체제",
+        "subdomain": "동시성",
+        "topic": "동시성",
+        "functional": [
+          "definition"
+        ]
+      },
+      "learning": {
+        "state": "due",
+        "fragility": 0.45,
+        "card_count": 3,
+        "next_due": "2026-09-22T09:00:00Z"
+      },
+      "graph": {
+        "degree": 2,
+        "isolated": false
+      }
+    },
+    {
+      "id": "os_critical",
+      "title": "임계 구역",
+      "body_md": "공유 자원에 접근하는 코드 영역.",
+      "cluster_path": "cs.os.conc.sync",
+      "tags": {
+        "source": {
+          "doc_id": "doc_osconcepts",
+          "doc_title": "Operating System Concepts (10th ed.)",
+          "type": "textbook",
+          "credibility": "high",
+          "authors": "Silberschatz et al.",
+          "year": 2018
+        },
+        "domain": "운영체제",
+        "subdomain": "동시성",
+        "topic": "동기화",
+        "functional": [
+          "definition"
+        ]
+      },
+      "learning": {
+        "state": "due",
+        "fragility": 0.45,
+        "card_count": 3,
+        "next_due": "2026-09-22T09:00:00Z"
+      },
+      "graph": {
+        "degree": 2,
+        "isolated": false
+      }
+    },
+    {
+      "id": "os_mutex",
+      "title": "뮤텍스",
+      "body_md": "상호 배제를 보장하는 잠금.",
+      "cluster_path": "cs.os.conc.sync",
+      "tags": {
+        "source": {
+          "doc_id": "doc_osconcepts",
+          "doc_title": "Operating System Concepts (10th ed.)",
+          "type": "textbook",
+          "credibility": "high",
+          "authors": "Silberschatz et al.",
+          "year": 2018
+        },
+        "domain": "운영체제",
+        "subdomain": "동시성",
+        "topic": "동기화",
+        "functional": [
+          "mechanism"
+        ]
+      },
+      "learning": {
+        "state": "due",
+        "fragility": 0.45,
+        "card_count": 3,
+        "next_due": "2026-09-22T09:00:00Z"
+      },
+      "graph": {
+        "degree": 3,
+        "isolated": false
+      }
+    },
+    {
+      "id": "os_semaphore",
+      "title": "세마포어",
+      "body_md": "카운터 기반 동기화 원시. P/V 연산.",
+      "cluster_path": "cs.os.conc.sync",
+      "tags": {
+        "source": {
+          "doc_id": "doc_osconcepts",
+          "doc_title": "Operating System Concepts (10th ed.)",
+          "type": "textbook",
+          "credibility": "high",
+          "authors": "Silberschatz et al.",
+          "year": 2018
+        },
+        "domain": "운영체제",
+        "subdomain": "동시성",
+        "topic": "동기화",
+        "functional": [
+          "mechanism"
+        ]
+      },
+      "learning": {
+        "state": "weak",
+        "fragility": 0.78,
+        "card_count": 5,
+        "next_due": "2026-09-22T09:00:00Z"
+      },
+      "graph": {
+        "degree": 3,
+        "isolated": false
+      }
+    },
+    {
+      "id": "os_deadlock",
+      "title": "교착 상태",
+      "body_md": "네 조건이 동시에 성립할 때 발생.",
+      "cluster_path": "cs.os.conc.sync",
+      "tags": {
+        "source": {
+          "doc_id": "doc_osconcepts",
+          "doc_title": "Operating System Concepts (10th ed.)",
+          "type": "textbook",
+          "credibility": "high",
+          "authors": "Silberschatz et al.",
+          "year": 2018
+        },
+        "domain": "운영체제",
+        "subdomain": "동시성",
+        "topic": "동기화",
+        "functional": [
+          "definition",
+          "taxonomy"
+        ]
+      },
+      "learning": {
+        "state": "weak",
+        "fragility": 0.78,
+        "card_count": 5,
+        "next_due": "2026-09-22T09:00:00Z"
+      },
+      "graph": {
+        "degree": 2,
+        "isolated": false
+      }
+    },
+    {
+      "id": "algo_bigo",
+      "title": "점근 표기법",
+      "body_md": "입력 크기에 따른 증가율을 표현하는 표기.",
+      "cluster_path": "cs.algo.complexity",
+      "tags": {
+        "source": {
+          "doc_id": "doc_clrs",
+          "doc_title": "Introduction to Algorithms (4th ed.)",
+          "type": "textbook",
+          "credibility": "high",
+          "authors": "Cormen et al.",
+          "year": 2022
+        },
+        "domain": "알고리즘·자료구조",
+        "subdomain": "복잡도",
+        "topic": "복잡도",
+        "functional": [
+          "definition"
+        ]
+      },
+      "learning": {
+        "state": "mastered",
+        "fragility": 0.12,
+        "card_count": 4,
+        "next_due": "2026-09-22T09:00:00Z"
+      },
+      "graph": {
+        "degree": 2,
+        "isolated": false
+      }
+    },
+    {
+      "id": "algo_worst_avg",
+      "title": "최악·평균 분석",
+      "body_md": "어떤 입력을 가정하느냐에 따라 달라지는 분석.",
+      "cluster_path": "cs.algo.complexity",
+      "tags": {
+        "source": {
+          "doc_id": "doc_clrs",
+          "doc_title": "Introduction to Algorithms (4th ed.)",
+          "type": "textbook",
+          "credibility": "high",
+          "authors": "Cormen et al.",
+          "year": 2022
+        },
+        "domain": "알고리즘·자료구조",
+        "subdomain": "복잡도",
+        "topic": "복잡도",
+        "functional": [
+          "contrast"
+        ]
+      },
+      "learning": {
+        "state": "due",
+        "fragility": 0.45,
+        "card_count": 3,
+        "next_due": "2026-09-22T09:00:00Z"
+      },
+      "graph": {
+        "degree": 3,
+        "isolated": false
+      }
+    },
+    {
+      "id": "algo_amortized",
+      "title": "상각 분석",
+      "body_md": "연산 시퀀스 전체의 평균 비용을 보는 분석.",
+      "cluster_path": "cs.algo.complexity.amortized",
+      "tags": {
+        "source": {
+          "doc_id": "doc_clrs",
+          "doc_title": "Introduction to Algorithms (4th ed.)",
+          "type": "textbook",
+          "credibility": "high",
+          "authors": "Cormen et al.",
+          "year": 2022
+        },
+        "domain": "알고리즘·자료구조",
+        "subdomain": "복잡도",
+        "topic": "상각분석",
+        "functional": [
+          "definition"
+        ]
+      },
+      "learning": {
+        "state": "weak",
+        "fragility": 0.78,
+        "card_count": 5,
+        "next_due": "2026-09-22T09:00:00Z"
+      },
+      "graph": {
+        "degree": 3,
+        "isolated": false
+      }
+    },
+    {
+      "id": "algo_dynamic_array",
+      "title": "동적 배열 확장",
+      "body_md": "2배 확장 시 삽입의 상각 비용이 O(1).",
+      "cluster_path": "cs.algo.complexity.amortized",
+      "tags": {
+        "source": {
+          "doc_id": "doc_clrs",
+          "doc_title": "Introduction to Algorithms (4th ed.)",
+          "type": "textbook",
+          "credibility": "high",
+          "authors": "Cormen et al.",
+          "year": 2022
+        },
+        "domain": "알고리즘·자료구조",
+        "subdomain": "복잡도",
+        "topic": "상각분석",
+        "functional": [
+          "example"
+        ]
+      },
+      "learning": {
+        "state": "weak",
+        "fragility": 0.78,
+        "card_count": 5,
+        "next_due": "2026-09-22T09:00:00Z"
+      },
+      "graph": {
+        "degree": 1,
+        "isolated": false
+      }
+    },
+    {
+      "id": "algo_graph_def",
+      "title": "그래프 표현",
+      "body_md": "인접 행렬과 인접 리스트의 트레이드오프.",
+      "cluster_path": "cs.algo.graph",
+      "tags": {
+        "source": {
+          "doc_id": "doc_clrs",
+          "doc_title": "Introduction to Algorithms (4th ed.)",
+          "type": "textbook",
+          "credibility": "high",
+          "authors": "Cormen et al.",
+          "year": 2022
+        },
+        "domain": "알고리즘·자료구조",
+        "subdomain": "그래프 알고리즘",
+        "topic": "그래프 알고리즘",
+        "functional": [
+          "definition",
+          "contrast"
+        ]
+      },
+      "learning": {
+        "state": "mastered",
+        "fragility": 0.12,
+        "card_count": 4,
+        "next_due": "2026-09-22T09:00:00Z"
+      },
+      "graph": {
+        "degree": 3,
+        "isolated": false
+      }
+    },
+    {
+      "id": "algo_bfs",
+      "title": "너비 우선 탐색",
+      "body_md": "큐 기반 레벨 순회. 비가중 최단경로.",
+      "cluster_path": "cs.algo.graph",
+      "tags": {
+        "source": {
+          "doc_id": "doc_clrs",
+          "doc_title": "Introduction to Algorithms (4th ed.)",
+          "type": "textbook",
+          "credibility": "high",
+          "authors": "Cormen et al.",
+          "year": 2022
+        },
+        "domain": "알고리즘·자료구조",
+        "subdomain": "그래프 알고리즘",
+        "topic": "그래프 알고리즘",
+        "functional": [
+          "mechanism"
+        ]
+      },
+      "learning": {
+        "state": "mastered",
+        "fragility": 0.12,
+        "card_count": 4,
+        "next_due": "2026-09-22T09:00:00Z"
+      },
+      "graph": {
+        "degree": 3,
+        "isolated": false
+      }
+    },
+    {
+      "id": "algo_dfs",
+      "title": "깊이 우선 탐색",
+      "body_md": "스택/재귀 기반 순회.",
+      "cluster_path": "cs.algo.graph",
+      "tags": {
+        "source": {
+          "doc_id": "doc_clrs",
+          "doc_title": "Introduction to Algorithms (4th ed.)",
+          "type": "textbook",
+          "credibility": "high",
+          "authors": "Cormen et al.",
+          "year": 2022
+        },
+        "domain": "알고리즘·자료구조",
+        "subdomain": "그래프 알고리즘",
+        "topic": "그래프 알고리즘",
+        "functional": [
+          "mechanism"
+        ]
+      },
+      "learning": {
+        "state": "mastered",
+        "fragility": 0.12,
+        "card_count": 4,
+        "next_due": "2026-09-22T09:00:00Z"
+      },
+      "graph": {
+        "degree": 3,
+        "isolated": false
+      }
+    },
+    {
+      "id": "algo_topo",
+      "title": "위상 정렬",
+      "body_md": "DAG의 선행 순서를 선형화. 사이클이 있으면 불가능.",
+      "cluster_path": "cs.algo.graph",
+      "tags": {
+        "source": {
+          "doc_id": "doc_clrs",
+          "doc_title": "Introduction to Algorithms (4th ed.)",
+          "type": "textbook",
+          "credibility": "high",
+          "authors": "Cormen et al.",
+          "year": 2022
+        },
+        "domain": "알고리즘·자료구조",
+        "subdomain": "그래프 알고리즘",
+        "topic": "그래프 알고리즘",
+        "functional": [
+          "mechanism"
+        ]
+      },
+      "learning": {
+        "state": "due",
+        "fragility": 0.45,
+        "card_count": 3,
+        "next_due": "2026-09-22T09:00:00Z"
+      },
+      "graph": {
+        "degree": 3,
+        "isolated": false
+      }
+    },
+    {
+      "id": "algo_dijkstra",
+      "title": "다익스트라",
+      "body_md": "음이 아닌 가중치 그래프의 단일 출발점 최단경로.",
+      "cluster_path": "cs.algo.graph.short",
+      "tags": {
+        "source": {
+          "doc_id": "doc_clrs",
+          "doc_title": "Introduction to Algorithms (4th ed.)",
+          "type": "textbook",
+          "credibility": "high",
+          "authors": "Cormen et al.",
+          "year": 2022
+        },
+        "domain": "알고리즘·자료구조",
+        "subdomain": "그래프 알고리즘",
+        "topic": "최단경로",
+        "functional": [
+          "mechanism"
+        ]
+      },
+      "learning": {
+        "state": "due",
+        "fragility": 0.45,
+        "card_count": 3,
+        "next_due": "2026-09-22T09:00:00Z"
+      },
+      "graph": {
+        "degree": 4,
+        "isolated": false
+      }
+    },
+    {
+      "id": "algo_bellman",
+      "title": "벨만-포드",
+      "body_md": "음수 간선 허용. 음수 사이클 탐지 가능.",
+      "cluster_path": "cs.algo.graph.short",
+      "tags": {
+        "source": {
+          "doc_id": "doc_clrs",
+          "doc_title": "Introduction to Algorithms (4th ed.)",
+          "type": "textbook",
+          "credibility": "high",
+          "authors": "Cormen et al.",
+          "year": 2022
+        },
+        "domain": "알고리즘·자료구조",
+        "subdomain": "그래프 알고리즘",
+        "topic": "최단경로",
+        "functional": [
+          "mechanism",
+          "contrast"
+        ]
+      },
+      "learning": {
+        "state": "weak",
+        "fragility": 0.78,
+        "card_count": 5,
+        "next_due": "2026-09-22T09:00:00Z"
+      },
+      "graph": {
+        "degree": 1,
+        "isolated": false
+      }
+    },
+    {
+      "id": "algo_pq",
+      "title": "우선순위 큐",
+      "body_md": "최솟값/최댓값을 빠르게 꺼내는 추상 자료형.",
+      "cluster_path": "cs.algo.ds",
+      "tags": {
+        "source": {
+          "doc_id": "doc_clrs",
+          "doc_title": "Introduction to Algorithms (4th ed.)",
+          "type": "textbook",
+          "credibility": "high",
+          "authors": "Cormen et al.",
+          "year": 2022
+        },
+        "domain": "알고리즘·자료구조",
+        "subdomain": "자료구조",
+        "topic": "자료구조",
+        "functional": [
+          "definition"
+        ]
+      },
+      "learning": {
+        "state": "due",
+        "fragility": 0.45,
+        "card_count": 3,
+        "next_due": "2026-09-22T09:00:00Z"
+      },
+      "graph": {
+        "degree": 4,
+        "isolated": false
+      }
+    },
+    {
+      "id": "algo_heap",
+      "title": "이진 힙",
+      "body_md": "완전 이진 트리 기반 우선순위 큐 구현.",
+      "cluster_path": "cs.algo.ds.tree",
+      "tags": {
+        "source": {
+          "doc_id": "doc_clrs",
+          "doc_title": "Introduction to Algorithms (4th ed.)",
+          "type": "textbook",
+          "credibility": "high",
+          "authors": "Cormen et al.",
+          "year": 2022
+        },
+        "domain": "알고리즘·자료구조",
+        "subdomain": "자료구조",
+        "topic": "트리",
+        "functional": [
+          "mechanism"
+        ]
+      },
+      "learning": {
+        "state": "due",
+        "fragility": 0.45,
+        "card_count": 3,
+        "next_due": "2026-09-22T09:00:00Z"
+      },
+      "graph": {
+        "degree": 2,
+        "isolated": false
+      }
+    },
+    {
+      "id": "algo_bst",
+      "title": "이진 탐색 트리",
+      "body_md": "좌 < 루트 < 우 불변식을 유지하는 트리.",
+      "cluster_path": "cs.algo.ds.tree",
+      "tags": {
+        "source": {
+          "doc_id": "doc_clrs",
+          "doc_title": "Introduction to Algorithms (4th ed.)",
+          "type": "textbook",
+          "credibility": "high",
+          "authors": "Cormen et al.",
+          "year": 2022
+        },
+        "domain": "알고리즘·자료구조",
+        "subdomain": "자료구조",
+        "topic": "트리",
+        "functional": [
+          "definition"
+        ]
+      },
+      "learning": {
+        "state": "due",
+        "fragility": 0.45,
+        "card_count": 3,
+        "next_due": "2026-09-22T09:00:00Z"
+      },
+      "graph": {
+        "degree": 3,
+        "isolated": false
+      }
+    },
+    {
+      "id": "algo_balanced",
+      "title": "균형 이진 트리",
+      "body_md": "AVL, 레드-블랙 트리로 최악 O(log n) 보장.",
+      "cluster_path": "cs.algo.ds.tree",
+      "tags": {
+        "source": {
+          "doc_id": "doc_clrs",
+          "doc_title": "Introduction to Algorithms (4th ed.)",
+          "type": "textbook",
+          "credibility": "high",
+          "authors": "Cormen et al.",
+          "year": 2022
+        },
+        "domain": "알고리즘·자료구조",
+        "subdomain": "자료구조",
+        "topic": "트리",
+        "functional": [
+          "mechanism"
+        ]
+      },
+      "learning": {
+        "state": "weak",
+        "fragility": 0.78,
+        "card_count": 5,
+        "next_due": "2026-09-22T09:00:00Z"
+      },
+      "graph": {
+        "degree": 1,
+        "isolated": false
+      }
+    },
+    {
+      "id": "arch_amdahl",
+      "title": "암달의 법칙",
+      "body_md": "암달의 법칙에 대한 단위 문서입니다.",
+      "cluster_path": "cs.arch",
+      "tags": {
+        "source": {
+          "doc_id": "doc_hennessy",
+          "doc_title": "Computer Architecture: A Quantitative Approach (6th ed.)",
+          "type": "textbook",
+          "credibility": "high",
+          "authors": "Hennessy & Patterson",
+          "year": 2017
+        },
+        "domain": "컴퓨터구조",
+        "subdomain": null,
+        "topic": null,
+        "functional": [
+          "principle"
+        ]
+      },
+      "learning": {
+        "state": "isolated",
+        "fragility": 0.78,
+        "card_count": 5,
+        "next_due": "2026-09-22T09:00:00Z"
+      },
+      "graph": {
+        "degree": 0,
+        "isolated": true
+      }
+    },
+    {
+      "id": "os_rtos",
+      "title": "실시간 운영체제",
+      "body_md": "실시간 운영체제에 대한 단위 문서입니다.",
+      "cluster_path": "cs.os",
+      "tags": {
+        "source": {
+          "doc_id": "doc_web_cachelatency",
+          "doc_title": "캐시 지연 시간 실측 정리 (개인 블로그)",
+          "type": "web",
+          "credibility": "low",
+          "authors": "unknown",
+          "year": 2024
+        },
+        "domain": "운영체제",
+        "subdomain": null,
+        "topic": null,
+        "functional": [
+          "definition"
+        ]
+      },
+      "learning": {
+        "state": "isolated",
+        "fragility": null,
+        "card_count": 0,
+        "next_due": null
+      },
+      "graph": {
+        "degree": 0,
+        "isolated": true
+      }
+    },
+    {
+      "id": "algo_np",
+      "title": "NP-완전",
+      "body_md": "NP-완전에 대한 단위 문서입니다.",
+      "cluster_path": "cs.algo.complexity",
+      "tags": {
+        "source": {
+          "doc_id": "doc_clrs",
+          "doc_title": "Introduction to Algorithms (4th ed.)",
+          "type": "textbook",
+          "credibility": "high",
+          "authors": "Cormen et al.",
+          "year": 2022
+        },
+        "domain": "알고리즘·자료구조",
+        "subdomain": "복잡도",
+        "topic": "복잡도",
+        "functional": [
+          "definition"
+        ]
+      },
+      "learning": {
+        "state": "isolated",
+        "fragility": null,
+        "card_count": 0,
+        "next_due": null
+      },
+      "graph": {
+        "degree": 0,
+        "isolated": true
+      }
+    },
+    {
+      "id": "my_idea_pipeline_sched",
+      "title": "발상: 파이프라인과 스케줄링의 유사성",
+      "body_md": "둘 다 자원 충돌을 해소하며 처리량을 높이는 문제로 볼 수 있지 않을까?",
+      "cluster_path": "cs.arch",
+      "tags": {
+        "source": {
+          "doc_id": "doc_usernote_0912",
+          "doc_title": "내 생각 정리 — 파이프라인과 스케줄링의 유사성",
+          "type": "user_note",
+          "credibility": "unverified",
+          "authors": "me",
+          "year": 2026
+        },
+        "domain": "컴퓨터구조",
+        "subdomain": null,
+        "topic": null,
+        "functional": [
+          "hypothesis"
+        ]
+      },
+      "learning": {
+        "state": "unlearned",
+        "fragility": null,
+        "card_count": 0,
+        "next_due": null
+      },
+      "graph": {
+        "degree": 2,
+        "isolated": false
+      }
+    }
+  ],
+  "edges": [
+    {
+      "source": "arch_instr_cycle",
+      "target": "arch_pipelining",
+      "type": "REQUIRES",
+      "cross_cluster": false
+    },
+    {
+      "source": "arch_pipelining",
+      "target": "arch_pipeline_stage",
+      "type": "REQUIRES",
+      "cross_cluster": false
+    },
+    {
+      "source": "arch_pipelining",
+      "target": "arch_throughput",
+      "type": "REQUIRES",
+      "cross_cluster": false
+    },
+    {
+      "source": "arch_pipeline_stage",
+      "target": "arch_hazard",
+      "type": "REQUIRES",
+      "cross_cluster": false
+    },
+    {
+      "source": "arch_hazard",
+      "target": "arch_data_hazard",
+      "type": "REQUIRES",
+      "cross_cluster": false
+    },
+    {
+      "source": "arch_hazard",
+      "target": "arch_control_hazard",
+      "type": "REQUIRES",
+      "cross_cluster": false
+    },
+    {
+      "source": "arch_data_hazard",
+      "target": "arch_forwarding",
+      "type": "REQUIRES",
+      "cross_cluster": false
+    },
+    {
+      "source": "arch_data_hazard",
+      "target": "arch_stall",
+      "type": "REQUIRES",
+      "cross_cluster": false
+    },
+    {
+      "source": "arch_control_hazard",
+      "target": "arch_branch_pred",
+      "type": "REQUIRES",
+      "cross_cluster": false
+    },
+    {
+      "source": "arch_forwarding",
+      "target": "arch_ooo",
+      "type": "REQUIRES",
+      "cross_cluster": false
+    },
+    {
+      "source": "arch_ooo",
+      "target": "arch_tomasulo",
+      "type": "REQUIRES",
+      "cross_cluster": false
+    },
+    {
+      "source": "arch_ooo",
+      "target": "arch_reg_rename",
+      "type": "REQUIRES",
+      "cross_cluster": false
+    },
+    {
+      "source": "arch_tomasulo",
+      "target": "arch_rob",
+      "type": "REQUIRES",
+      "cross_cluster": false
+    },
+    {
+      "source": "arch_locality",
+      "target": "arch_mem_hier",
+      "type": "REQUIRES",
+      "cross_cluster": false
+    },
+    {
+      "source": "arch_mem_hier",
+      "target": "arch_cache",
+      "type": "REQUIRES",
+      "cross_cluster": false
+    },
+    {
+      "source": "arch_cache",
+      "target": "arch_cache_map",
+      "type": "REQUIRES",
+      "cross_cluster": false
+    },
+    {
+      "source": "arch_cache",
+      "target": "arch_cache_miss",
+      "type": "REQUIRES",
+      "cross_cluster": false
+    },
+    {
+      "source": "arch_cache_map",
+      "target": "arch_cache_latency",
+      "type": "REQUIRES",
+      "cross_cluster": false
+    },
+    {
+      "source": "arch_mem_hier",
+      "target": "arch_vm",
+      "type": "REQUIRES",
+      "cross_cluster": false
+    },
+    {
+      "source": "arch_vm",
+      "target": "arch_page_table",
+      "type": "REQUIRES",
+      "cross_cluster": false
+    },
+    {
+      "source": "arch_page_table",
+      "target": "arch_tlb",
+      "type": "REQUIRES",
+      "cross_cluster": false
+    },
+    {
+      "source": "os_process",
+      "target": "os_thread",
+      "type": "REQUIRES",
+      "cross_cluster": false
+    },
+    {
+      "source": "os_process",
+      "target": "os_context_switch",
+      "type": "REQUIRES",
+      "cross_cluster": false
+    },
+    {
+      "source": "os_context_switch",
+      "target": "os_sched",
+      "type": "REQUIRES",
+      "cross_cluster": false
+    },
+    {
+      "source": "os_sched",
+      "target": "os_preemption",
+      "type": "REQUIRES",
+      "cross_cluster": false
+    },
+    {
+      "source": "os_sched",
+      "target": "os_fcfs",
+      "type": "REQUIRES",
+      "cross_cluster": false
+    },
+    {
+      "source": "os_fcfs",
+      "target": "os_sjf",
+      "type": "REQUIRES",
+      "cross_cluster": false
+    },
+    {
+      "source": "os_preemption",
+      "target": "os_rr",
+      "type": "REQUIRES",
+      "cross_cluster": false
+    },
+    {
+      "source": "os_rr",
+      "target": "os_mlfq",
+      "type": "REQUIRES",
+      "cross_cluster": false
+    },
+    {
+      "source": "os_sjf",
+      "target": "os_mlfq",
+      "type": "REQUIRES",
+      "cross_cluster": false
+    },
+    {
+      "source": "os_paging",
+      "target": "os_page_fault",
+      "type": "REQUIRES",
+      "cross_cluster": false
+    },
+    {
+      "source": "os_page_fault",
+      "target": "os_page_replace",
+      "type": "REQUIRES",
+      "cross_cluster": false
+    },
+    {
+      "source": "os_page_replace",
+      "target": "os_thrashing",
+      "type": "REQUIRES",
+      "cross_cluster": false
+    },
+    {
+      "source": "os_thread",
+      "target": "os_race",
+      "type": "REQUIRES",
+      "cross_cluster": false
+    },
+    {
+      "source": "os_race",
+      "target": "os_critical",
+      "type": "REQUIRES",
+      "cross_cluster": false
+    },
+    {
+      "source": "os_critical",
+      "target": "os_mutex",
+      "type": "REQUIRES",
+      "cross_cluster": false
+    },
+    {
+      "source": "os_mutex",
+      "target": "os_semaphore",
+      "type": "REQUIRES",
+      "cross_cluster": false
+    },
+    {
+      "source": "os_semaphore",
+      "target": "os_deadlock",
+      "type": "REQUIRES",
+      "cross_cluster": false
+    },
+    {
+      "source": "algo_bigo",
+      "target": "algo_worst_avg",
+      "type": "REQUIRES",
+      "cross_cluster": false
+    },
+    {
+      "source": "algo_worst_avg",
+      "target": "algo_amortized",
+      "type": "REQUIRES",
+      "cross_cluster": false
+    },
+    {
+      "source": "algo_amortized",
+      "target": "algo_dynamic_array",
+      "type": "REQUIRES",
+      "cross_cluster": false
+    },
+    {
+      "source": "algo_graph_def",
+      "target": "algo_bfs",
+      "type": "REQUIRES",
+      "cross_cluster": false
+    },
+    {
+      "source": "algo_graph_def",
+      "target": "algo_dfs",
+      "type": "REQUIRES",
+      "cross_cluster": false
+    },
+    {
+      "source": "algo_dfs",
+      "target": "algo_topo",
+      "type": "REQUIRES",
+      "cross_cluster": false
+    },
+    {
+      "source": "algo_bfs",
+      "target": "algo_dijkstra",
+      "type": "REQUIRES",
+      "cross_cluster": false
+    },
+    {
+      "source": "algo_pq",
+      "target": "algo_dijkstra",
+      "type": "REQUIRES",
+      "cross_cluster": false
+    },
+    {
+      "source": "algo_dijkstra",
+      "target": "algo_bellman",
+      "type": "REQUIRES",
+      "cross_cluster": false
+    },
+    {
+      "source": "algo_pq",
+      "target": "algo_heap",
+      "type": "REQUIRES",
+      "cross_cluster": false
+    },
+    {
+      "source": "algo_bst",
+      "target": "algo_balanced",
+      "type": "REQUIRES",
+      "cross_cluster": false
+    },
+    {
+      "source": "algo_bigo",
+      "target": "algo_pq",
+      "type": "REQUIRES",
+      "cross_cluster": false
+    },
+    {
+      "source": "arch_forwarding",
+      "target": "arch_stall",
+      "type": "RELATED_TO",
+      "cross_cluster": false
+    },
+    {
+      "source": "arch_branch_pred",
+      "target": "arch_stall",
+      "type": "RELATED_TO",
+      "cross_cluster": false
+    },
+    {
+      "source": "arch_reg_rename",
+      "target": "arch_rob",
+      "type": "RELATED_TO",
+      "cross_cluster": false
+    },
+    {
+      "source": "arch_cache_miss",
+      "target": "arch_cache_map",
+      "type": "RELATED_TO",
+      "cross_cluster": false
+    },
+    {
+      "source": "arch_tlb",
+      "target": "arch_cache",
+      "type": "RELATED_TO",
+      "cross_cluster": false
+    },
+    {
+      "source": "os_mutex",
+      "target": "os_semaphore",
+      "type": "RELATED_TO",
+      "cross_cluster": false
+    },
+    {
+      "source": "os_sjf",
+      "target": "os_rr",
+      "type": "RELATED_TO",
+      "cross_cluster": false
+    },
+    {
+      "source": "os_thrashing",
+      "target": "os_sched",
+      "type": "RELATED_TO",
+      "cross_cluster": false
+    },
+    {
+      "source": "algo_bfs",
+      "target": "algo_dfs",
+      "type": "RELATED_TO",
+      "cross_cluster": false
+    },
+    {
+      "source": "algo_heap",
+      "target": "algo_bst",
+      "type": "RELATED_TO",
+      "cross_cluster": false
+    },
+    {
+      "source": "algo_dijkstra",
+      "target": "algo_topo",
+      "type": "RELATED_TO",
+      "cross_cluster": false
+    },
+    {
+      "source": "arch_cache",
+      "target": "os_page_replace",
+      "type": "RELATED_TO",
+      "cross_cluster": true,
+      "note": "같은 교체 정책 문제 — 하드웨어 캐시와 OS 페이지"
+    },
+    {
+      "source": "arch_vm",
+      "target": "os_paging",
+      "type": "RELATED_TO",
+      "cross_cluster": true,
+      "note": "가상 메모리의 하드웨어 측면과 OS 측면"
+    },
+    {
+      "source": "arch_tlb",
+      "target": "os_page_fault",
+      "type": "RELATED_TO",
+      "cross_cluster": true,
+      "note": "TLB 미스와 페이지 폴트의 관계"
+    },
+    {
+      "source": "arch_locality",
+      "target": "os_thrashing",
+      "type": "RELATED_TO",
+      "cross_cluster": true,
+      "note": "지역성이 무너지면 스래싱"
+    },
+    {
+      "source": "arch_ooo",
+      "target": "os_sched",
+      "type": "RELATED_TO",
+      "cross_cluster": true,
+      "note": "의존성 있는 작업의 동적 스케줄링이라는 공통 구조"
+    },
+    {
+      "source": "arch_data_hazard",
+      "target": "algo_topo",
+      "type": "RELATED_TO",
+      "cross_cluster": true,
+      "note": "의존성 그래프의 위상 정렬로 해저드를 분석"
+    },
+    {
+      "source": "arch_branch_pred",
+      "target": "algo_worst_avg",
+      "type": "RELATED_TO",
+      "cross_cluster": true,
+      "note": "예측 정확도에 따른 평균 성능 분석"
+    },
+    {
+      "source": "arch_cache_map",
+      "target": "algo_bst",
+      "type": "RELATED_TO",
+      "cross_cluster": true,
+      "note": "탐색 구조의 트레이드오프라는 공통점"
+    },
+    {
+      "source": "os_page_replace",
+      "target": "algo_amortized",
+      "type": "RELATED_TO",
+      "cross_cluster": true,
+      "note": "교체 정책의 상각 비용 분석"
+    },
+    {
+      "source": "os_sched",
+      "target": "algo_pq",
+      "type": "RELATED_TO",
+      "cross_cluster": true,
+      "note": "우선순위 큐로 구현되는 스케줄러"
+    },
+    {
+      "source": "os_deadlock",
+      "target": "algo_graph_def",
+      "type": "RELATED_TO",
+      "cross_cluster": true,
+      "note": "자원 할당 그래프의 사이클 탐지"
+    },
+    {
+      "source": "my_idea_pipeline_sched",
+      "target": "arch_pipelining",
+      "type": "RELATED_TO",
+      "cross_cluster": true,
+      "note": "사용자 발상의 근거 개념"
+    },
+    {
+      "source": "my_idea_pipeline_sched",
+      "target": "os_sched",
+      "type": "RELATED_TO",
+      "cross_cluster": true,
+      "note": "사용자 발상의 근거 개념"
+    },
+    {
+      "source": "arch_cache_latency",
+      "target": "arch_cache_miss",
+      "type": "CONTRADICTS",
+      "cross_cluster": false,
+      "note": "블로그 실측값이 교재의 미스 페널티 설명과 수치가 어긋남 — 출처 신뢰도 확인 필요"
+    }
+  ]
+}

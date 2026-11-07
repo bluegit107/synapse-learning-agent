@@ -1,0 +1,20 @@
+{"id": "o1", "kind": "out", "q": "광합성이 뭐야?", "expect": "general"}
+{"id": "o2", "kind": "out", "q": "양자 얽힘을 쉽게 설명해줘", "expect": "general"}
+{"id": "o3", "kind": "out", "q": "흑사병은 어떤 병이야?", "expect": "general"}
+{"id": "o4", "kind": "out", "q": "피보나치 수열이 뭐야?", "expect": "general"}
+{"id": "o5", "kind": "out", "q": "미분과 적분은 어떤 관계야?", "expect": "general"}
+{"id": "o6", "kind": "out", "q": "블록체인은 어떻게 동작해?", "expect": "general"}
+{"id": "o7", "kind": "out", "q": "2026년 최신 리눅스 커널 버전은?", "expect": "web"}
+{"id": "o8", "kind": "out", "q": "요즘 가장 많이 쓰는 파이썬 웹 프레임워크는?", "expect": "web"}
+{"id": "o9", "kind": "out", "q": "올해 노벨 물리학상 수상자는 누구야?", "expect": "web"}
+{"id": "o10", "kind": "out", "q": "현재 GPU 한 장 가격은 얼마야?", "expect": "web"}
+{"id": "d1", "kind": "deep", "q": "교착 상태는 왜 생겨?", "expect": "general"}
+{"id": "d2", "kind": "deep", "q": "교착 상태의 실제 예시를 들어줘", "expect": "general"}
+{"id": "d3", "kind": "deep", "q": "교착 상태와 기아 상태의 차이는?", "expect": "general"}
+{"id": "d4", "kind": "deep", "q": "교착 상태 조건을 은행원 알고리즘과 비교해줘", "expect": "general"}
+{"id": "d5", "kind": "deep", "q": "교착 상태 조건은 데이터베이스에서 어떻게 활용돼?", "expect": "general"}
+{"id": "d6", "kind": "deep", "q": "순환 대기 조건을 자세히 설명해줘", "expect": "general"}
+{"id": "d7", "kind": "deep", "q": "비선점 조건을 깨는 예를 들어줘", "expect": "general"}
+{"id": "d8", "kind": "deep", "q": "점유 대기 조건이 왜 필요한지 자세히 알려줘", "expect": "general"}
+{"id": "d9", "kind": "deep", "q": "최신 리눅스 커널은 교착 상태를 어떻게 탐지해?", "expect": "web"}
+{"id": "d10", "kind": "deep", "q": "최근 발표된 교착 상태 회피 연구는?", "expect": "web"}

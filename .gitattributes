@@ -1,0 +1,14 @@
+# 다중 머신 개발(Windows + Linux)에서 줄바꿈 문제를 예방한다.
+# 텍스트 파일은 저장소에 LF로 저장하고, 체크아웃 시에도 LF를 유지한다(Windows에서도).
+* text=auto eol=lf
+
+# 바이너리로 다뤄야 하는 확장자는 명시적으로 제외한다.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.woff binary
+*.woff2 binary
+*.bat text eol=crlf
+*.ps1 text eol=crlf

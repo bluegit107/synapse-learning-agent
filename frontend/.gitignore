@@ -1,0 +1,3 @@
+# node_modules/, .next/는 루트 .gitignore가 이미 덮는다. 여기는 frontend 전용만.
+.env*
+*.tsbuildinfo

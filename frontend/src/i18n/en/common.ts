@@ -1,0 +1,28 @@
+// 영어 사전 — 여러 화면이 같이 쓰는 말.
+export const COMMON: Record<string, string> = {
+  "자동": "Auto",
+  "밝기": "Theme",
+  "복습": "Review",
+  "불러오는 중...": "Loading...",
+  "닫기": "Close",
+  "취소": "Cancel",
+  "저장": "Save",
+  "삭제": "Delete",
+  "추가": "Add",
+  "오늘": "Today",
+  "설정": "Settings",
+  "화면": "Display",
+  "계정": "Account",
+  "기록과 안내": "Logs & notices",
+  "내일": "Tomorrow",
+  "언어": "Language",
+  "외부 AI 전송 동의": "AI processing consent",
+  "개인정보 처리 안내": "Privacy notice",
+  "로그아웃": "Log out",
+  "처리 중인 문서 {n}개": "{n} documents processing",
+  // 옛 v2 사전(paper.ts)에서 옮김 — 위 막대·복습 허브·학습 지도가 쓴다
+  "밝게": "Light",
+  "범위": "Scope",
+  "어둡게": "Dark",
+  "주 메뉴": "Main menu",
+};

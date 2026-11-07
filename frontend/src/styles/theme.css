@@ -1,0 +1,140 @@
+/* Tailwind 테마 — Tailwind 유틸리티로 쓰는 조각용 이름. 색 값은 옛 화면과 같은 의미 토큰(--syn-*)을 가리킨다.
+   - Tailwind 기본 팔레트는 지운다(--color-*: initial). bg-red-500 같은 원색 유틸리티가 아예 생기지 않는다 — "원색 금지"를 기계적으로.
+   - 이름은 의미다(paper·ink·accent…). 값은 tokens.css·brand.css에서만 바꾼다 — 밝게·어둡게도 거기서 따라온다.
+   - 글자용 색은 바탕 위 4.5:1 이상을 지킨다. faint는 보조 표시 전용 — 본문 글자에 쓰지 않는다. */
+
+@theme static {
+  --color-*: initial;
+
+  /* 색은 옛 화면과 같은 의미 토큰(tokens.css → brand.css)을 가리킨다 — 팔레트·다크가 한 곳에서 바뀐다(2026-10-25) */
+  --color-paper:   var(--syn-bg);
+  --color-surface: var(--syn-surface-hover);
+  --color-sunken:  var(--syn-well);
+  --color-line:        var(--syn-border);
+  --color-line-strong: var(--syn-border-strong);
+  --color-ink:       var(--syn-text);
+  --color-ink-muted: var(--syn-text-muted);
+  --color-ink-faint: var(--syn-text-faint);
+  --color-accent:       var(--syn-action);
+  --color-accent-hover: var(--syn-action-hover);
+  --color-accent-soft:  var(--syn-action-soft);
+  --color-on-accent:    var(--syn-text-inverse);
+  --color-focus:        var(--syn-focus-ring);
+  --color-glow:      var(--syn-state-due);
+  --color-glow-soft: var(--syn-suggestion-bg);
+  --color-state-weak:     var(--syn-state-weak);
+  --color-state-due:      var(--syn-state-due);
+  --color-state-learning: var(--syn-state-learning);
+  --color-state-familiar: var(--syn-state-mastered);
+  --color-state-unknown:  var(--syn-state-unlearned);
+  --color-correct:      var(--syn-correct);
+  --color-correct-soft: var(--syn-correct-bg);
+  --color-wrong:        var(--syn-incorrect);
+  --color-wrong-soft:   var(--syn-incorrect-bg);
+  --color-src-doc:     var(--syn-action);
+  --color-src-record:  var(--syn-text-muted);
+  --color-src-web:     var(--syn-state-learning);
+  --color-src-general: var(--syn-text-muted);
+  --color-agent:      var(--syn-agent);
+  --color-agent-soft: var(--syn-agent-bg);
+  --color-highlight: var(--syn-reader-highlight);
+  --color-figure:    var(--raw-gray-50);
+
+  /* 글꼴 — 본문·UI는 Pretendard, 제목·개념 설명의 큰 글은 명조(수필 느낌). 불러오기는 app/globals.css */
+  --font-*: initial;
+  --font-sans: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
+  --font-serif: "Noto Serif KR Variable", "Noto Serif KR", "AppleMyungjo", "Batang", ui-serif, serif;
+  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+
+  /* 글 크기 — 역할 이름만(기본 text-sm·text-2xl 등은 지운다). 한국어는 제목을 살짝 좁히고 본문은 넉넉한 줄 간격 */
+  --text-*: initial;
+  --text-display: 2.25rem;            /* 쪽 제목(명조) */
+  --text-display--line-height: 1.2;
+  --text-display--letter-spacing: -0.025em;
+  --text-title: 1.625rem;             /* 개념·단원 제목(명조) */
+  --text-title--line-height: 1.3;
+  --text-title--letter-spacing: -0.02em;
+  --text-heading: 1.25rem;            /* 소제목 */
+  --text-heading--line-height: 1.4;
+  --text-heading--letter-spacing: -0.015em;
+  --text-body: 1.0625rem;             /* 읽는 글(설명·원문) */
+  --text-body--line-height: 1.75;
+  --text-body--letter-spacing: -0.005em;
+  --text-ui: 0.9375rem;               /* 버튼·목록·입력 */
+  --text-ui--line-height: 1.5;
+  --text-meta: 0.8125rem;             /* 보조 정보·쪽 번호 */
+  --text-meta--line-height: 1.45;
+  --text-micro: 0.75rem;              /* 라벨·배지 */
+  --text-micro--line-height: 1.4;
+  --text-micro--letter-spacing: 0.02em;
+
+  /* 폭 — 읽는 칼럼과 화면 최대 폭 */
+  --container-reading: 42rem;         /* 본문 칼럼 ≈ 한 줄 40자 안팎 */
+  --container-page: 72rem;
+
+  /* 모서리 — 작게. 종이 카드 느낌 */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 20px;
+
+  /* 그림자 기본값(shadow-sm 등)은 지운다 — 그림자는 아래 shadow-pop·shadow-lift 두 가지뿐 */
+  --shadow-*: initial;
+
+  /* 움직임 — 짧게, 감속으로 끝나게(옛 --syn-ease 곡선 유지) */
+  --ease-soft:  cubic-bezier(0.22, 1, 0.36, 1);   /* 기본 감속 */
+  --ease-sheet: cubic-bezier(0.32, 0.72, 0, 1);   /* 시트·패널 */
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+
+  /* 열고 닫는 움직임 — Radix 부품의 data-[state=open|closed]에 건다. 닫힘 애니메이션이 끝날 때까지 Radix가 기다린다 */
+  --animate-fade-in: fade-in var(--dur-base) var(--ease-soft);
+  --animate-fade-out: fade-out var(--dur-fast) var(--ease-soft);
+  --animate-pop-in: pop-in var(--dur-base) var(--ease-soft);
+  --animate-pop-out: pop-out var(--dur-fast) var(--ease-soft);
+  --animate-sheet-in-right: sheet-in-right var(--dur-slow) var(--ease-sheet);
+  --animate-sheet-out-right: sheet-out-right var(--dur-base) var(--ease-sheet);
+  --animate-sheet-in-bottom: sheet-in-bottom var(--dur-slow) var(--ease-sheet);
+  --animate-sheet-out-bottom: sheet-out-bottom var(--dur-base) var(--ease-sheet);
+  --animate-spin: spin 0.9s linear infinite;
+  --animate-shimmer: shimmer 1.6s var(--ease-in-out) infinite;
+
+  @keyframes fade-in { from { opacity: 0; } }
+  @keyframes fade-out { to { opacity: 0; } }
+  @keyframes pop-in { from { opacity: 0; transform: translateY(4px) scale(0.98); } }
+  @keyframes pop-out { to { opacity: 0; transform: translateY(2px) scale(0.98); } }
+  @keyframes sheet-in-right { from { transform: translateX(100%); } }
+  @keyframes sheet-out-right { to { transform: translateX(100%); } }
+  @keyframes sheet-in-bottom { from { transform: translateY(100%); } }
+  @keyframes sheet-out-bottom { to { transform: translateY(100%); } }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @keyframes shimmer { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
+}
+
+/* 지속 시간 — Tailwind 이름공간이 없어 일반 변수로. duration-(--dur-base)처럼 쓴다. 줄이기 설정이면 0
+   그림자 — 떠 있는 것(팝오버·시트)에만, 아주 옅게. Tailwind shadow 테마는 값을 빌드 때 박아 넣어 다크에서 바뀌지 않으므로
+   변수 + 직접 만든 유틸리티(@utility)로 둔다 */
+:root {
+  --dur-fast: 140ms;   /* 누름·호버 */
+  --dur-base: 240ms;   /* 토글·펼침 */
+  --dur-slow: 420ms;   /* 패널·개념 전환 */
+  --elev-pop:  0 1px 2px rgb(35 32 27 / 0.05), 0 10px 28px -12px rgb(35 32 27 / 0.18);   /* 팝오버·메뉴·툴팁 */
+  --elev-lift: 0 2px 4px rgb(35 32 27 / 0.04), 0 24px 48px -20px rgb(35 32 27 / 0.22);   /* 시트·대화상자 */
+}
+
+@utility shadow-pop {
+  box-shadow: var(--elev-pop);
+}
+
+@utility shadow-lift {
+  box-shadow: var(--elev-lift);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --dur-fast: 0ms; --dur-base: 0ms; --dur-slow: 0ms; }
+}
+
+/* 다크 — 색은 의미 토큰이 바꾼다(brand.css). 여기는 떠 있는 층의 그림자만 */
+:root[data-theme="dark"] {
+  --elev-pop:  0 1px 2px rgb(0 0 0 / 0.3), 0 10px 28px -12px rgb(0 0 0 / 0.6);
+  --elev-lift: 0 2px 4px rgb(0 0 0 / 0.3), 0 24px 48px -20px rgb(0 0 0 / 0.7);
+}

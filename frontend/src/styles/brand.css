@@ -1,0 +1,126 @@
+/* 원시 팔레트 — 아이보리(무채색 쪽) + 크림슨 포인트 (2026-09-27. 의 중립 팔레트를 대체).
+   2026-10-25: 채도를 한 단계 낮춤, 크림슨은 로고 계열로 차분하게, 관습색 채도 정리, 다크 추가.
+   2026-10-25: 뉴모피즘 → 미니멀(표면 한 단계 밝게 + 가는 선, 모서리 작게). 값은 tokens.css의 깊이 토큰에서.
+   컴포넌트는 이 변수를 직접 참조하지 않는다. tokens.css의 의미 토큰을 거친다.
+
+   원칙(유지):
+   - 학습 상태·정오답 색은 관습색 그대로(취약=적, 복습=주황, 정답=녹, 쉬움=청). 브랜드색은 표면·강조에만.
+   - 크림슨은 "주 행동·선택"에만 쓴다. 취약(state-weak)의 빨강과 섞이지 않게, 취약은 더 밝은 적색을 유지한다.
+
+   무채색은 차가운 회색 대신 따뜻한 아이보리/먹색 계열이다. */
+
+:root {
+  /* 무채색 — 따뜻한 아이보리 ~ 먹색(채도 낮춤) */
+  --raw-white:      #FFFFFF;
+  --raw-gray-50:    #FFFFFF;   /* 표면(칸·카드) = 흰색 — (2026-10-31): 크림 바탕이 답답하다 */
+  --raw-gray-100:   #FAF9F6;   /* 바탕 = 오프화이트(순백은 눈부시다) */
+  --raw-gray-200:   #E8E6E1;
+  --raw-gray-300:   #D2CEC7;
+  --raw-gray-400:   #A29E97;
+  --raw-gray-500:   #7A766F;
+  --raw-gray-600:   #5A5650;
+  --raw-gray-700:   #47443F;
+  --raw-gray-800:   #33312D;
+  --raw-gray-900:   #282623;
+  --raw-black:      #1D1C1A;
+
+  /* 옛 뉴모픽 광원 이름(--raw-neu-*) — 지금은 우물 바닥(--raw-neu-well)만 쓰인다 */
+  --raw-neu-light:  #FFFFFF;
+  --raw-neu-dark:   #D3CFC8;
+  --raw-neu-deep:   #C4C0B8;
+  --raw-neu-well:   #F2F1EE;
+
+  /* 크림슨 — 단일 포인트 색(로고 #B02B02 계열, 한 톤 차분하게). 주 행동·선택에만 */
+  --raw-crimson-50:  #F8ECEA;
+  --raw-crimson-100: #EFD5D1;
+  --raw-crimson-500: #B4322C;
+  --raw-crimson-600: #9C2924;
+  --raw-crimson-700: #82211D;
+
+  /* 관습색 — 학습된 의미가 있는 색만 쓴다(직관 그대로, 채도만 정리). 한 의미 = 한 색 */
+  --raw-red-50:     #FBEFEE;
+  --raw-red-500:    #D9534F;   /* 취약·다시·틀림 */
+  --raw-red-600:    #C2413C;
+  --raw-red-700:    #A8322E;   /* 고립 (취약보다 진하게) */
+
+  --raw-amber-50:   #FBF4E6;
+  --raw-amber-500:  #E0A030;   /* 복습할 때·주의·미승인 제안 */
+  --raw-amber-500-a40: rgb(224 160 48 / 0.4);  /* 원문 뷰어 하이라이트 */
+
+  --raw-green-50:   #EDF6EF;
+  --raw-green-600:  #3E9A5B;   /* 맞음·좋음·완료·익숙함 */
+
+  --raw-blue-50:    #EDF2FA;
+  --raw-blue-500:   #4A7FD1;   /* 쉬움·학습 중 */
+  --raw-violet-50:  #EFEDFB;   /* 도우미가 쓴 것(쪽 메모 등) */
+  --raw-violet-500: #5B4FC4;
+  --raw-blue-600:   #3B6DBD;
+
+  --raw-violet-500: #8A6FD1;   /* 사용자 발상 노드(출처 구분용) */
+
+  /* 외부 로고 — 구글 "G" 마크는 구글 브랜드 지침의 색을 그대로 쓴다(바꾸지 않는다) */
+  --raw-google-blue:   #4285F4;
+  --raw-google-green:  #34A853;
+  --raw-google-yellow: #FBBC05;
+  --raw-google-red:    #EA4335;
+
+  /* 타이포 — 본문·UI는 Pretendard(가변, app/globals.css에서 자체 호스팅), 제목·개념명은 명조(Noto Serif KR). 둘 다 OFL */
+  --raw-font-ui:     "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo",
+                     "Malgun Gothic", ui-sans-serif, system-ui, sans-serif;
+  --raw-font-serif:  "Noto Serif KR Variable", "Noto Serif KR", "AppleMyungjo", "Batang", ui-serif, serif;
+  --raw-font-mono:   ui-monospace, "SF Mono", "Cascadia Code", "D2Coding", "Pretendard Variable", Pretendard, monospace;   /* 도구 인자에 한글이 섞인다 — 고정폭 글꼴에 한글이 없으면 □로 나왔다 */
+
+  /* 입력칸 안 돋보기(배경 그림이라 currentColor를 못 쓴다 — 색을 여기에 고정, gray-500) */
+  --raw-icon-search: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%237A766F' stroke-width='1.75' stroke-linecap='round'%3E%3Cpath d='M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14zM20 20l-4-4'/%3E%3C/svg%3E");
+  --raw-brand-mark: url("/brand/official/icon-mark.svg"); /* 공식 앱 아이콘(배경 없는 판) — 2026-10-02 */
+
+  --raw-radius-sm:  6px;   /* 미니멀 — Tailwind --radius-sm·md·lg와 같은 단계 */
+  --raw-radius:     10px;
+  --raw-radius-lg:  14px;
+}
+
+/* 다크 — 먹색. 회색 단계를 뒤집어(100 = 바탕, 900 = 글자) 의미 토큰은 그대로 둔다.
+   관습색은 어두운 바탕에서 읽히게 한 단계 밝게 */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --raw-gray-50:    #2D2B28;
+  --raw-gray-100:   #252321;
+  --raw-gray-200:   #34312D;
+  --raw-gray-300:   #45413C;
+  --raw-gray-400:   #6F6A63;
+  --raw-gray-500:   #9A958D;
+  --raw-gray-600:   #B5B0A8;
+  --raw-gray-700:   #C9C5BE;
+  --raw-gray-800:   #DDD9D2;
+  --raw-gray-900:   #ECE9E3;
+  --raw-black:      #F6F4F0;
+
+  --raw-neu-light:  #302D2A;
+  --raw-neu-dark:   #171614;
+  --raw-neu-deep:   #121110;
+  --raw-neu-well:   #201E1C;
+
+  --raw-crimson-50:  #3A2421;
+  --raw-crimson-100: #4A2B27;
+  --raw-crimson-500: #C4443B;
+  --raw-crimson-600: #D0574D;
+  --raw-crimson-700: #DB6A60;
+
+  --raw-red-50:     #3A2523;
+  --raw-red-500:    #E36A63;
+  --raw-red-600:    #E57C75;
+  --raw-red-700:    #C9524B;
+  --raw-amber-50:   #3A3020;
+  --raw-amber-500:  #E3AE4A;
+  --raw-amber-500-a40: rgb(227 174 74 / 0.35);
+  --raw-green-50:   #233428;
+  --raw-green-600:  #5DB57A;
+  --raw-blue-50:    #222D3D;
+  --raw-blue-500:   #6E9BE0;
+  --raw-violet-50:  #2A2740;
+  --raw-violet-500: #A79BF0;
+  --raw-blue-600:   #82A9E6;
+  --raw-violet-500: #A48CE3;
+
+  --raw-icon-search: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%239A958D' stroke-width='1.75' stroke-linecap='round'%3E%3Cpath d='M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14zM20 20l-4-4'/%3E%3C/svg%3E");
+}

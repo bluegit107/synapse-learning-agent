@@ -1,0 +1,17 @@
+{
+  "version": "official-2026-10-02",
+  "status": "partial",
+  "note": "앱 아이콘만 공식(official/). 나머지 슬롯은 임시 — 도착하면 official/에 두고 이 파일만 교체한다.",
+  "slots": {
+    "icon.app": "official/icon-app.svg",
+    "logo.wordmark": "placeholder/wordmark.svg",
+    "mascot.idle": "placeholder/mascot-idle.svg",
+    "mascot.thinking": "placeholder/mascot-thinking.svg",
+    "mascot.celebrate": "placeholder/mascot-celebrate.svg",
+    "mascot.resting": "placeholder/mascot-resting.svg",
+    "illust.empty.graph": "placeholder/empty-graph.svg",
+    "illust.empty.vault": "placeholder/empty-vault.svg",
+    "illust.no-grounding": "placeholder/no-grounding.svg",
+    "icon.mark": "official/icon-mark.svg"
+  }
+}
