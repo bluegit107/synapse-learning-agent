@@ -113,3 +113,17 @@ def test_write_intent_detection():
     assert wants_task("복습 일정 잡아줘")
     assert not wants_task("오늘 복습할 카드 몇 장이야?")
     assert not wants_task("앞으로 2주 동안 일정 알려줘")
+    assert not wants_task("교착 상태 퀴즈 만들어줘")              # 맨 '만들어줘'는 할 일 요청이 아니다(11-16 검토)
+    assert not wants_task("예시 하나 만들어줘")
+    assert wants_task("리포트 쓰기 추가해줘")
+    assert not wants_task("이게 무슨 뜻이야?\n\n[방금 강의 녹음] 과제는 각자 만들어 오세요")   # 붙인 녹음 조각은 보지 않는다
+
+
+def test_prompt_cache_marks_anthropic_system_only():
+    from app.core.llm import _with_prompt_cache
+
+    msgs = [{"role": "system", "content": "규칙"}, {"role": "user", "content": "q"}]
+    out = _with_prompt_cache("anthropic/claude-sonnet-4.5", msgs)
+    assert out[0]["content"] == [{"type": "text", "text": "규칙", "cache_control": {"type": "ephemeral"}}]
+    assert msgs[0]["content"] == "규칙" and out[1] is msgs[1]          # 받은 목록은 그대로(도구 루프가 계속 덧붙인다)
+    assert _with_prompt_cache("google/gemini-2.5-flash", msgs) is msgs

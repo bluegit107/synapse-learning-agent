@@ -1,4 +1,4 @@
-"""문서 구조·핵심 개념 후보·확인 단계·관계 방향 검증 큐 — API가 부르는 조회/액션.
+"""문서 구조·확인 단계·관계 방향 검증 큐 — API가 부르는 조회/액션.
 
 api/는 인증·에러 변환만 한다(계층 규칙). 여기는 DB 조회 + core 순수 함수 조합.
 """
@@ -7,15 +7,12 @@ from __future__ import annotations
 from collections import defaultdict
 from uuid import UUID
 
-from sqlalchemy import func, select, true
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.agents._shared import lock_user
 from app.core import eta
-from app.core.normalize import norm_key
 from app.models import (
     AtomicDocument,
-    ConceptCandidate,
     DocumentSection,
     Entity,
     LLMCall,
@@ -24,7 +21,6 @@ from app.models import (
     SourceDocument,
 )
 from app.schemas import (
-    ConceptCandidateOut,
     DocumentStructureOut,
     RelationReviewOut,
     SectionNodeOut,
@@ -46,50 +42,45 @@ def progress_of(source: SourceDocument) -> SourceProgressOut:
         stage=source.stage,
         chunks_total=int(p.get("chunks_total", 0)), chunks_done=len(p.get("chunks_done", [])),
         concepts=int(p.get("concepts", 0)),
-        relation_batches_total=int(p.get("relation_batches_total", 0)),
-        relation_batches_done=int(p.get("relation_batches_done", 0)),
+        map_done=p.get("skeleton") == "done",
         cards_total=int(p.get("cards_total", 0)), cards_done=int(p.get("cards_done", 0)),
+        sections_total=int(p.get("sections_total", 0)), sections_done=int(p.get("sections_done", 0)),
+        concepts_found=int(p.get("concepts_found", 0)), recent_concepts=list(p.get("recent_concepts", [])),
+        enrich=p.get("enrich"), explain_total=int(p.get("explain_total", 0)), explain_done=int(p.get("explain_done", 0)),
         spent_usd=float(p.get("spent_usd", 0.0)),
         pages_total=len(pages["vision"]) if (pages := p.get("pages") or {}).get("route") else 0,
         pages_done=int(p.get("pages_done", 0)),
     )
 
 
+MAP_PURPOSES = ("concept_map", "concept_reduce", "skeleton", "skeleton_relations", "expressions")   # 개념 지도 단계의 호출(차례로 돈다)
+
+
 def processing_speed(db: Session, user_id: UUID) -> eta.Speed:
-    """과거 처리 속도 — 이 사용자의 최근 호출 지연(없으면 전체, 그것도 없으면 기본값)과 끝난 문서의 청크당 비율."""
+    """과거 처리 속도 — 개념 지도는 호출 수가 아니라 문서 단위로: 끝난 문서들의 (지도 호출 지연 합 ÷ 청크 수). 없으면 기본값."""
     sec = dict(eta.DEFAULT_SEC)
-    for scope in (LLMCall.user_id == user_id, true()):
-        recent = (
-            select(LLMCall.purpose, LLMCall.latency_ms)
-            .where(scope, LLMCall.ok.is_(True), LLMCall.latency_ms.is_not(None), LLMCall.purpose.in_(tuple(sec)))
-            .order_by(LLMCall.created_at.desc()).limit(600).subquery()
-        )
-        rows = db.execute(select(recent.c.purpose, func.avg(recent.c.latency_ms)).group_by(recent.c.purpose)).all()
-        if rows:
-            sec.update({purpose: float(ms) / 1000 for purpose, ms in rows})
-            break
-    done = db.scalars(
-        select(SourceDocument.progress).where(SourceDocument.user_id == user_id, SourceDocument.status == "ready")
+    done = db.execute(
+        select(SourceDocument.id, SourceDocument.progress).where(SourceDocument.user_id == user_id, SourceDocument.status == "ready")
         .order_by(SourceDocument.created_at.desc()).limit(20)
     ).all()
-    chunks = sum(int((p or {}).get("chunks_total", 0)) for p in done)
-    batches = sum(int((p or {}).get("relation_batches_total", 0)) for p in done)
-    cards = sum(int((p or {}).get("cards_total", 0)) for p in done)
+    mapped = dict(db.execute(
+        select(LLMCall.source_id, func.sum(LLMCall.latency_ms))
+        .where(LLMCall.source_id.in_([i for i, _p in done]), LLMCall.purpose.in_(MAP_PURPOSES), LLMCall.latency_ms.is_not(None))
+        .group_by(LLMCall.source_id)
+    ).all()) if done else {}
+    map_chunks = sum(int((p or {}).get("chunks_total", 0)) for i, p in done if i in mapped)
+    if map_chunks:
+        sec["map"] = sum(mapped.values()) / 1000 / map_chunks
     from app.agents.ingestion import INGEST_CONCURRENCY  # 무거운 모듈 — 필요할 때만
 
-    return eta.Speed(
-        sec=sec,
-        batches_per_chunk=batches / chunks if chunks else eta.DEFAULT_BATCHES_PER_CHUNK,
-        cards_per_chunk=cards / chunks if chunks else eta.DEFAULT_CARDS_PER_CHUNK,
-        concurrency=INGEST_CONCURRENCY,
-    )
+    return eta.Speed(sec=sec, concurrency=INGEST_CONCURRENCY)
 
 
 def with_estimate(progress: SourceProgressOut, speed: eta.Speed) -> SourceProgressOut:
     e = eta.estimate(
         chunks_total=progress.chunks_total, chunks_done=progress.chunks_done,
-        batches_total=progress.relation_batches_total, batches_done=progress.relation_batches_done,
-        cards_total=progress.cards_total, cards_done=progress.cards_done, speed=speed,
+        map_done=progress.map_done, map_fraction=progress.sections_done / progress.sections_total if progress.sections_total else 0.0,
+        speed=speed,
     )
     return progress.model_copy(update={"fraction": e.fraction, "eta_seconds": e.eta_seconds}) if e else progress
 
@@ -134,76 +125,10 @@ def structure(db: Session, user_id: UUID, source_id: UUID) -> DocumentStructureO
     )
 
 
-def candidates(db: Session, user_id: UUID, source_id: UUID, *, promoted: bool | None, limit: int) -> list[ConceptCandidateOut]:
-    """이 문서에 나오는 후보 개념. promoted=False면 승격 안 된 것만(수동 지정 후보를 고르는 화면용), 빈도순."""
-    _owned_source(db, user_id, source_id)
-    atom_ids = set(db.scalars(select(AtomicDocument.id).where(AtomicDocument.source_id == source_id)))
-    q = select(ConceptCandidate).where(ConceptCandidate.user_id == user_id)
-    if promoted is True:
-        q = q.where(ConceptCandidate.entity_id.is_not(None))
-    elif promoted is False:
-        q = q.where(ConceptCandidate.entity_id.is_(None))
-    rows = [c for c in db.scalars(q) if atom_ids.intersection(c.atomic_ids)]
-    rows.sort(key=lambda c: (-len(c.atomic_ids), c.display))
-    return [
-        ConceptCandidateOut(
-            norm_key=c.norm_key, display=c.display, doc_freq=len(c.atomic_ids), in_heading=c.in_heading,
-            promoted=c.entity_id is not None, promoted_reason=c.promoted_reason, pinned=c.pinned,
-        )
-        for c in rows[:limit]
-    ]
-
-
-def pin(db: Session, user_id: UUID, names: list[str]) -> int:
-    """확인 단계의 수동 지정 — 다음 게이트에서 빈도와 무관하게 승격된다. 없던 용어면 후보 행을 만든다."""
-    n = 0
-    for name in names:
-        key = norm_key(name)
-        if not key:
-            continue
-        row = db.scalar(select(ConceptCandidate).where(ConceptCandidate.user_id == user_id, ConceptCandidate.norm_key == key))
-        if row is None:
-            row = ConceptCandidate(user_id=user_id, norm_key=key, display=name.strip(), atomic_ids=[])
-            db.add(row)
-        row.pinned = True
-        n += 1
-    return n
-
-
-def promote_now(db: Session, user_id: UUID, key: str, embed_fn) -> Entity:
-    """이미 처리된 문서의 후보를 즉시 승격(사용자 수동 지정). 엔티티 + 그 후보가 나오는 모든 원자문서 멘션.
-    관계는 다음 문서 처리 때 쌍 판정 대상이 된다 — 여기서 LLM을 부르지 않는다."""
-    lock_user(db, user_id)
-    row = db.scalar(select(ConceptCandidate).where(ConceptCandidate.user_id == user_id, ConceptCandidate.norm_key == key))
-    if row is None:
-        raise NotFound("concept candidate not found")
-    row.pinned = True
-    entity = db.get(Entity, row.entity_id) if row.entity_id else None
-    if entity is None:
-        entity = db.scalar(select(Entity).where(Entity.user_id == user_id, Entity.norm_key == key))
-    if entity is None:
-        entity = Entity(user_id=user_id, name=row.display, entity_type="concept", norm_key=key,
-                        dense=embed_fn([row.display])[0])
-        db.add(entity)
-        db.flush()
-    row.entity_id, row.promoted_reason = entity.id, row.promoted_reason or "user"
-    have = set(db.scalars(select(Mention.atomic_id).where(Mention.entity_id == entity.id)))
-    valid = set(db.scalars(select(AtomicDocument.id).where(AtomicDocument.id.in_(row.atomic_ids)))) if row.atomic_ids else set()
-    for atomic_id in valid - have:
-        db.add(Mention(atomic_id=atomic_id, entity_id=entity.id, confidence=1.0))
-    db.flush()
-    return entity
-
-
-def confirm(db: Session, user_id: UUID, source_id: UUID, threshold: int | None, pinned: list[str]) -> SourceDocument:
+def confirm(db: Session, user_id: UUID, source_id: UUID) -> SourceDocument:
     source = _owned_source(db, user_id, source_id)
     if source.status != "awaiting_confirmation":
         raise InvalidState(f"확인 대기 상태가 아닙니다: {source.status}")
-    if threshold is not None:
-        source.promotion_threshold = threshold
-        # 사용자가 직접 정한 임계치는 작은 코퍼스 보정(promotion.effective_threshold)을 적용하지 않는다
-        source.estimate = {**(source.estimate or {}), "user_threshold": True}
-    pin(db, user_id, pinned)
     if source.warning == "over_cap":
         source.warning = "over_cap_confirmed"   # 사용자가 상한 초과(추정)를 알고도 계속하기로 했다
     elif source.warning == "cost_cap_reached":

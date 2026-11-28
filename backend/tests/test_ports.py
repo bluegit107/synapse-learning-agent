@@ -48,7 +48,7 @@ def test_mock_mode_turns_new_ports_to_mock():
 def test_external_web_search_breaks_local_only_consent():
     """웹 검색 공급자가 외부면 질문이 밖으로 나간다 — '외부 전송 없음' 동의 버전을 쓰면 안 된다."""
     local = {"_env_file": None, "llm_provider": "openrouter", "llm_base_url_bulk": "http://h/v1",
-             "llm_base_url_judge": "http://h/v1", "embedding_provider": "local", "rerank_provider": "none"}
+             "llm_base_url_judge": "http://h/v1", "embedding_provider": "local"}
     assert Settings(**local).ai_processing_local()
     assert not Settings(**local, web_search_provider="some-cloud").ai_processing_local()
     assert not Settings(**local, ocr_provider="some-cloud").ai_processing_local()
@@ -177,6 +177,20 @@ def test_reasoning_tokens_are_parsed_and_recorded():
     row = llm_call_row(user_id=None, agent="t", purpose="p", model="google/gemini-2.5-flash", usage=res.usage)
     assert (row.prompt_tokens, row.completion_tokens, row.reasoning_tokens) == (100, 300, 240)
     assert row.cost_usd == pytest.approx((100 * 0.30 + 300 * 2.50) / 1_000_000)   # 사고 몫도 출력 단가
+
+
+def test_cached_tokens_are_recorded_but_cost_stays_list_price():
+    @dataclass
+    class CachedTransport:
+        def post(self, url, *, json, headers, timeout):
+            return FakeResponse(200, {"choices": [{"message": {"content": '{"text": "ok"}'}}], "model": "m",
+                                      "usage": {"prompt_tokens": 1000, "completion_tokens": 10,
+                                                "prompt_tokens_details": {"cached_tokens": 800}}})
+
+    res = OpenRouterClient(api_key="k", model="m", transport=CachedTransport()).structured(Page, system="s", user="u")
+    row = llm_call_row(user_id=None, agent="t", purpose="p", model="google/gemini-2.5-flash", usage=res.usage)
+    assert (row.prompt_tokens, row.cached_tokens) == (1000, 800)
+    assert row.cost_usd == pytest.approx((1000 * 0.30 + 10 * 2.50) / 1_000_000)   # 캐시 읽기도 정가(관찰용 기록만)
 
 
 def test_stt_ports():

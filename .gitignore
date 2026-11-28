@@ -22,3 +22,10 @@ backups/
 
 # 로컬 실행 안내 — 테스트·실사용 계정 비밀번호가 들어 있다. 저장소에 올리지 않는다
 LOCAL_RUNBOOK.md
+
+# 데스크탑 운영(deploy/desktop) — 비밀값·로그·실행 상태
+deploy/desktop/desktop.env
+deploy/desktop/logs/
+deploy/desktop/.*.pid
+deploy/desktop/.frontend-build
+deploy/desktop/.public-url

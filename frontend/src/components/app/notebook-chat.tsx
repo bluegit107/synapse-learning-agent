@@ -5,7 +5,9 @@
 // 답은 검증을 통과한 문서 근거 블록 + 자료 밖 보충 블록 — 질문칸과 같은 부품을 쓴다.
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { AgentProposals } from "@/components/agent-proposals";
+import { AgentTrace } from "@/components/agent-trace";
 import { ChatHistory, loadSession } from "@/components/app/chat-history";
+import { LightModelNote, useLimitErrorText } from "@/components/app/usage-bar";
 import { Icon } from "@/components/icon";
 import { OutsideAnswer } from "@/components/outside-answer";
 import { QAAnswer } from "@/components/qa-answer";
@@ -16,7 +18,8 @@ import { cn } from "@/lib/cn";
 import { formatClock, useRecorder } from "@/lib/recorder";
 import type { TranscriptSegmentOut } from "@/lib/types";
 
-type Turn = { id: number; question: string; heard: string | null; run: LiveRun; busy: boolean; error: string | null };
+// retry: 다시 보내면 달라질 수 있는 실패만(동의 없음·사용량 한도는 같은 답이라 숨김)
+type Turn = { id: number; question: string; heard: string | null; run: LiveRun; busy: boolean; error: string | null; retry?: boolean };
 
 const HEARD_SEGMENTS = 3;
 
@@ -29,6 +32,7 @@ export function NotebookChat({ notebookId, suggestions, onOpenSource, onOpenConc
   lastSegments: TranscriptSegmentOut[]; // 이 노트북의 가장 최근 녹음 조각(녹음 중이면 실시간)
 }) {
   const t = useT();
+  const limitText = useLimitErrorText();
   const rec = useRecorder();
   const [turns, setTurns] = useState<Turn[]>([]);
   const [q, setQ] = useState("");
@@ -42,13 +46,13 @@ export function NotebookChat({ notebookId, suggestions, onOpenSource, onOpenConc
     scroll.current?.scrollTo({ top: scroll.current.scrollHeight, behavior: "smooth" });
   }, [turns]);
 
-  const live = rec.status !== "idle" && rec.collectionId === notebookId ? rec.segments : [];
-  const segs = (live.length ? live : lastSegments).slice(-HEARD_SEGMENTS);
-  const recording = live.length > 0 || (rec.status !== "idle" && rec.collectionId === notebookId);
+  // 녹음·재생 중이면 그 녹음 조각만 — 첫 조각이 오기 전에 지난 녹음(다른 수업) 끝말을 '방금 말씀'으로 보이던 문제(11-16 재생 확인)
+  const recording = rec.status !== "idle" && rec.collectionId === notebookId;
+  const segs = (recording ? rec.segments : lastSegments).slice(-HEARD_SEGMENTS);
 
   const ask = async (text: string) => {
     const question = text.trim();
-    if (!question) return;
+    if (!question || turns.some((x) => x.busy)) return; // 진행 중에 또 보내면 AbortController가 덮여 앞 질문을 못 끊는다
     const heard = withHeard && segs.length ? segs.map((s) => s.text).join(" ") : null;
     const full = heard ? `${question}\n\n[방금 강의 녹음] ${heard}`.slice(0, 1990) : question; // i18n-ignore — 모델에 보내는 표지
     const id = ++seq.current;
@@ -62,7 +66,9 @@ export function NotebookChat({ notebookId, suggestions, onOpenSource, onOpenConc
         if (ev.event === "done" && typeof ev.data.session_id === "string") setSession(ev.data.session_id);
       }, abort.current.signal, session, notebookId);
     } catch (e) {
-      update((x) => ({ ...x, error: isConsentRequired(e) ? t("AI 처리 동의가 필요합니다") : t("답을 받지 못했어요.") }));
+      if (abort.current?.signal.aborted) return; // 중지 두 번째 누름 — 받은 데까지가 부분 답
+      const known = isConsentRequired(e) ? t("AI 처리 동의가 필요합니다") : limitText(e);
+      update((x) => ({ ...x, error: known ?? t("답을 받지 못했어요."), retry: !known }));
     } finally {
       update((x) => ({ ...x, busy: false }));
     }
@@ -73,6 +79,26 @@ export function NotebookChat({ notebookId, suggestions, onOpenSource, onOpenConc
     askedRef.current = initialAsk;
     void ask(initialAsk);
   }, [initialAsk]); // eslint-disable-line react-hooks/exhaustive-deps -- 넘겨받은 질문은 한 번만
+
+  // 중지(옛 질문칸과 같은 방식) — 첫 누름은 서버에 중단 요청(찾은 근거로 정리해 답), 두 번째·시작 전이면 연결을 끊는다
+  const busyTurn = turns.find((x) => x.busy);
+  const [stopping, setStopping] = useState(false);
+  const stop = async () => {
+    if (!busyTurn) return;
+    if (stopping || !busyTurn.run.runId) {
+      abort.current?.abort();
+      return;
+    }
+    setStopping(true);
+    try {
+      await api.cancelAssistantRun(busyTurn.run.runId);
+    } catch {
+      abort.current?.abort();
+    }
+  };
+  useEffect(() => {
+    if (!busyTurn) setStopping(false);
+  }, [busyTurn]);
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -107,7 +133,8 @@ export function NotebookChat({ notebookId, suggestions, onOpenSource, onOpenConc
             ))}
           </div>
         ) : (
-          turns.map((x) => <TurnView key={x.id} turn={x} onOpenSource={onOpenSource} onOpenConcept={onOpenConcept} />)
+          turns.map((x) => <TurnView key={x.id} turn={x} onOpenSource={onOpenSource} onOpenConcept={onOpenConcept}
+            onRetry={busyTurn ? undefined : () => void ask(x.question)} />)
         )}
       </div>
       {segs.length > 0 && (
@@ -131,21 +158,30 @@ export function NotebookChat({ notebookId, suggestions, onOpenSource, onOpenConc
             }
           }}
           className="max-h-40 min-h-6 flex-1 resize-none border-0 bg-transparent py-1 text-ui text-ink outline-none [field-sizing:content]" />
-        <button type="submit" disabled={!q.trim()} aria-label={t("보내기")}
-          className="grid size-8 place-items-center rounded-md border-0 bg-accent text-on-accent disabled:opacity-40">
-          <Icon name="arrow-up" size={16} />
-        </button>
+        {busyTurn ? (
+          <button type="button" onClick={() => void stop()} aria-label={t("중단")} title={t("중단")}
+            className="grid size-8 place-items-center rounded-md border border-line bg-surface text-ink">
+            <Icon name="stop" size={16} />
+          </button>
+        ) : (
+          <button type="submit" disabled={!q.trim()} aria-label={t("보내기")}
+            className="grid size-8 place-items-center rounded-md border-0 bg-accent text-on-accent disabled:opacity-40">
+            <Icon name="arrow-up" size={16} />
+          </button>
+        )}
       </form>
     </div>
   );
 }
 
-function TurnView({ turn, onOpenSource, onOpenConcept }: {
-  turn: Turn; onOpenSource: (sourceId: string, page: number) => void; onOpenConcept?: (entityId: string) => void;
+function TurnView({ turn, onOpenSource, onOpenConcept, onRetry }: {
+  turn: Turn; onOpenSource: (sourceId: string, page: number) => void; onOpenConcept?: (entityId: string) => void; onRetry?: () => void;
 }) {
   const t = useT();
   const shown = turn.run.final ?? (turn.run.claims.length || turn.run.supplement.length ? partialResponse(turn.run, "done") : null);
   const active = turn.run.items.find((i) => i.status === "active");
+  // 서버가 실행 중 오류(error 이벤트)를 보냈다 — 빈 답 대신 오류와 다시 시도(받은 근거 문장은 위 부분 답으로 남는다)
+  const serverFailed = !turn.busy && !turn.error && !!turn.run.error && !turn.run.final;
   return (
     <div className="mb-5">
       <div className="ml-auto mb-2 w-fit max-w-[85%] rounded-2xl rounded-br-md bg-sunken px-3.5 py-2 text-ui text-ink">
@@ -156,9 +192,17 @@ function TurnView({ turn, onOpenSource, onOpenConcept }: {
       </div>
       <div className="nbk-answer">
         {turn.busy && active && (
-          <p className="hint flex items-center gap-1.5"><span className="size-1.5 animate-pulse rounded-full bg-ink-muted" />{t(active.active)}</p>
+          <p role="status" className="hint flex items-center gap-1.5"><span className="size-1.5 animate-pulse rounded-full bg-ink-muted" />{t(active.active)}</p>
         )}
-        {turn.error && <p className="error-text">{turn.error}</p>}
+        {(turn.error || serverFailed) && (
+          <p className="error-text flex items-center gap-2">
+            {turn.error ?? t("답을 받지 못했어요.")}
+            {(turn.retry || serverFailed) && onRetry && (
+              <button type="button" onClick={onRetry} aria-label={t("다시 시도")} title={t("다시 시도")} className="btn-ghost"><Icon name="repeat" size={14} /></button>
+            )}
+          </p>
+        )}
+        <LightModelNote result={shown} />
         {shown?.grounded && <QAAnswer result={shown} onOpenSource={(sid, page) => onOpenSource(sid, page)} onPickEntity={onOpenConcept} />}
         {shown && !shown.grounded && !!shown.supplement?.length && (
           <p className="qa-outside-note"><Icon name="info" size={14} /> {t("자료에는 이 내용이 없습니다.")}</p>
@@ -166,6 +210,7 @@ function TurnView({ turn, onOpenSource, onOpenConcept }: {
         {shown && <OutsideAnswer supplement={shown.supplement ?? []} webSources={shown.web_sources ?? []} />}
         {!turn.busy && shown && !shown.grounded && !shown.supplement?.length && <p className="hint">{shown.answer}</p>}
         <AgentProposals items={turn.run.final?.proposals ?? turn.run.proposals} compact />
+        {!turn.busy && turn.run.final && <AgentTrace result={turn.run.final} runLink />}
       </div>
     </div>
   );

@@ -69,6 +69,9 @@ def test_extract_creates_then_updates_same_item(db, lecture_nb):
     r2 = rec(29, ["지난번 과제 마감은 11월 20일입니다"])
     again = course_info.extract_recording(db, user.id, r2.id, llm=HeuristicMockLLMProvider())
     assert len(again) == 1 and again[0].id == a.id and again[0].updates == 1 and again[0].said_on.isoformat() == "2026-10-29"
+    # 언급마다 그 녹음의 위치가 남는다 — 첫 언급(r1)도 다시 찾아갈 수 있다
+    assert [(m.recording_id, m.said_on.isoformat()) for m in again[0].mentions] == [(r1.id, "2026-10-27"), (r2.id, "2026-10-29")]
+    assert again[0].mentions[0].t_ms == 60000
     assert len(course_info.list_items(db, user.id, nb.id)) == 2
     db.refresh(r2)
     assert r2.course_info_at is not None

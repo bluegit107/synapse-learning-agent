@@ -22,9 +22,7 @@ from app.core.mock_llm import HeuristicMockLLMProvider
 from app.core.ocr import OCRProvider, build_ocr_provider
 from app.core.providers import (
     EmbeddingProvider,
-    RerankProvider,
     build_embedding_provider,
-    build_rerank_provider,
 )
 from app.core.stt import STTProvider, build_stt_provider
 from app.core.websearch import WebResult, WebSearchProvider, build_web_search_provider
@@ -81,15 +79,6 @@ def default_embedding_provider() -> EmbeddingProvider:
     return build_embedding_provider("ollama", base_url=s.ollama_base_url, model=s.embedding_model)
 
 
-def default_rerank_provider() -> RerankProvider:
-    s = get_settings()
-    if s.rerank_provider == "openrouter":
-        return build_rerank_provider("openrouter", api_key=s.openrouter_api_key, model=s.rerank_model)
-    if s.rerank_provider == "llamacpp":
-        return build_rerank_provider("llamacpp", base_url=s.llamacpp_base_url, model=s.rerank_model)
-    return build_rerank_provider("none")
-
-
 def default_web_search_provider() -> WebSearchProvider:
     s = get_settings()
     if s.web_search_provider == "openrouter":
@@ -118,17 +107,19 @@ def llm_call_row(
 ) -> LLMCall:
     """llm_calls 한 행. cost_usd는 기록 시점 단가(Settings.llm_prices — 로컬 서버로 가는 역할은 0원)로 계산한다.
     토큰을 모르면(실패·재랭커·웹 검색) 비용도 비운다 — 0으로 적으면 '공짜였다'로 읽힌다.
-    usage(core.llm.Usage)를 넘기면 토큰 세 가지(입력·출력·사고)를 거기서 읽는다."""
-    reasoning = None
+    usage(core.llm.Usage)를 넘기면 토큰 네 가지(입력·출력·사고·캐시 읽기)를 거기서 읽는다."""
+    reasoning = cached = None
     if usage is not None:
         prompt_tokens, completion_tokens = usage.prompt_tokens, usage.completion_tokens
         reasoning = getattr(usage, "reasoning_tokens", 0) or None
+        cached = getattr(usage, "cached_tokens", 0) or None   # 관찰용 — 비용은 정가 그대로
     cost = None
     if prompt_tokens is not None or completion_tokens is not None:
         cost = round(call_cost((prompt_tokens or 0, completion_tokens or 0), model, get_settings().llm_prices()), 6)
     return LLMCall(
         user_id=user_id, agent=agent, purpose=purpose, model=model, prompt_tokens=prompt_tokens,
-        completion_tokens=completion_tokens, reasoning_tokens=reasoning, latency_ms=latency_ms, attempts=attempts,
+        completion_tokens=completion_tokens, reasoning_tokens=reasoning, cached_tokens=cached, latency_ms=latency_ms,
+        attempts=attempts,
         ok=ok, error=error, cost_usd=cost, source_id=source_id, run_id=run_id,
     )
 
@@ -174,35 +165,6 @@ class _ObservedEmbedding:
         ))
 
 
-@dataclass
-class _ObservedRerank:
-    inner: RerankProvider
-    db: Session
-    user_id: UUID | None
-    agent: str
-
-    def rerank(self, query: str, documents: Sequence[str], top_n: int) -> list[tuple[int, float]]:
-        if not documents:
-            return []
-        t0 = time.monotonic()
-        try:
-            pairs = self.inner.rerank(query, documents, top_n)
-        except Exception as exc:
-            self._log(t0, ok=False, error=str(exc)[:500])
-            raise
-        self._log(t0, ok=True)
-        return pairs
-
-    def _log(self, t0: float, *, ok: bool, error: str | None = None) -> None:
-        # 재랭커는 토큰이 아니라 검색 단위로 과금된다 — 단가표가 토큰 기준이라 비용은 비워 둔다
-        self.db.add(llm_call_row(
-            user_id=self.user_id, agent=self.agent, purpose="rerank",
-            model=getattr(self.inner, "model", "unknown"),
-            latency_ms=int((time.monotonic() - t0) * 1000), attempts=1 if ok else 0,
-            ok=ok, error=error,
-        ))
-
-
 def observed_embedding_provider(
     db: Session, user_id: UUID | None, agent: str, embedder: EmbeddingProvider,
     *, source_id: UUID | None = None, run_id: UUID | None = None,
@@ -213,12 +175,6 @@ def observed_embedding_provider(
     프로바이더 선택 로직과는 독립적이다.
     """
     return _ObservedEmbedding(inner=embedder, db=db, user_id=user_id, agent=agent, source_id=source_id, run_id=run_id)
-
-
-def observed_rerank_provider(
-    db: Session, user_id: UUID | None, agent: str, reranker: RerankProvider,
-) -> RerankProvider:
-    return _ObservedRerank(inner=reranker, db=db, user_id=user_id, agent=agent)
 
 
 @dataclass

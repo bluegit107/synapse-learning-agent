@@ -26,7 +26,7 @@ from app.core.dates import resolve as resolve_date
 from app.core.llm import LLMProvider, StructuredOutputError
 from app.db import SessionLocal
 from app.models import Collection, CourseItem, Recording, TranscriptSegment
-from app.schemas import CourseItemOut, CourseItemsOut
+from app.schemas import CourseItemOut, CourseItemsOut, CourseMentionOut
 
 log = logging.getLogger(__name__)
 AGENT = "course_info"
@@ -34,9 +34,13 @@ _jobs = ThreadPoolExecutor(max_workers=1, thread_name_prefix="course-info")
 
 
 def _out(it: CourseItem) -> CourseItemOut:
+    past = [CourseMentionOut(recording_id=h.get("recording_id"), t_ms=h.get("t_ms"), page=h.get("page"),
+                             said_on=h.get("said_on"), quote=h.get("quote") or "") for h in it.history or []]
+    now = CourseMentionOut(recording_id=it.recording_id, t_ms=it.t_ms, page=it.page, said_on=it.said_on, quote=it.quote)
     return CourseItemOut(id=it.id, collection_id=it.collection_id, kind=it.kind, title=it.title, detail=it.detail,
                          due_text=it.due_text, due_date=it.due_date, quote=it.quote, origin=it.origin,
-                         recording_id=it.recording_id, t_ms=it.t_ms, page=it.page, said_on=it.said_on, updates=len(it.history or []))
+                         recording_id=it.recording_id, t_ms=it.t_ms, page=it.page, said_on=it.said_on,
+                         updates=len(it.history or []), mentions=[*past, now])
 
 
 def _said_on(r: Recording) -> date:
@@ -83,8 +87,11 @@ def extract_recording(db: Session, user_id: UUID, recording_id: UUID, *, llm: LL
             due_text = d.due.strip() or None
             due = resolve_date(due_text, said_on) if due_text else None
             if target is not None:
+                # 이전 언급을 그 녹음 위치째 남긴다 — 전에는 내용만 남아 링크가 늘 마지막 언급으로만 갔다(2026-11-17)
                 target.history = [*(target.history or []), {"detail": target.detail, "due_text": target.due_text, "quote": target.quote,
-                                                            "said_on": target.said_on.isoformat() if target.said_on else None}]
+                                                            "said_on": target.said_on.isoformat() if target.said_on else None,
+                                                            "recording_id": str(target.recording_id) if target.recording_id else None,
+                                                            "t_ms": target.t_ms, "page": target.page}]
                 target.detail = rules.merge_detail(target.detail, d.detail)
                 if due_text:
                     target.due_text, target.due_date = due_text, due

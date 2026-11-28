@@ -15,8 +15,18 @@ from app.agents import graph_view
 from app.core import learning_map
 from app.core.parsing import parse_source
 from app.core.workflows import route as route_workflow
-from app.models import AtomicDocument, DocumentSkeleton, Entity, Mention, NodeMetric, Relation, SourceDocument
+from app.models import (
+    AtomicDocument,
+    Collection,
+    DocumentSkeleton,
+    Entity,
+    Mention,
+    NodeMetric,
+    Relation,
+    SourceDocument,
+)
 from app.schemas import (
+    CurriculumChapterOut,
     DocumentMapOut,
     DocumentTextOut,
     MapConceptOut,
@@ -24,6 +34,7 @@ from app.schemas import (
     MapExpressionUnitOut,
     MapGroupOut,
     MapTopConceptOut,
+    NotebookCurriculumOut,
 )
 
 TOP_CONCEPTS = 6
@@ -60,7 +71,23 @@ def _page1(p: int | None) -> int | None:
     return None if p is None else p + 1
 
 
-def document_map(db: Session, user_id: UUID, source_id: UUID) -> DocumentMapOut:
+def notebook_curriculum(db: Session, user_id: UUID, collection_id: UUID) -> NotebookCurriculumOut:
+    """노트북 전체 커리큘럼 — 처리된 자료를 노트북 순서(주차 → 끌어 정한 순서 → 올린 순서)로, 장마다 그 자료의 학습 지도.
+    학습 상태(FSRS)는 한 번만 읽는다(자료마다 다시 읽지 않게). LLM 없음."""
+    col = db.get(Collection, collection_id)
+    if col is None or col.user_id != user_id:
+        raise NotFound("collection")
+    docs = db.scalars(select(SourceDocument).where(
+        SourceDocument.user_id == user_id, SourceDocument.collection_id == collection_id, SourceDocument.status == "ready",
+    )).all()
+    docs = sorted(docs, key=lambda d: (d.week is None, d.week or 0, d.position is None, d.position or 0, d.created_at))
+    nodes = graph_view._load_nodes(db, user_id)
+    return NotebookCurriculumOut(collection_id=collection_id, chapters=[
+        CurriculumChapterOut(week=d.week, map=document_map(db, user_id, d.id, nodes=nodes)) for d in docs
+    ])
+
+
+def document_map(db: Session, user_id: UUID, source_id: UUID, *, nodes: dict | None = None) -> DocumentMapOut:
     source = owned_source(db, user_id, source_id)
     atoms = {
         a.id: a for a in db.scalars(
@@ -79,7 +106,7 @@ def document_map(db: Session, user_id: UUID, source_id: UUID) -> DocumentMapOut:
     if sk is not None and sk.applied_at is not None and sk.user_id == user_id:
         if sk.mode == "expressions":
             return _expression_map(base, sk, atoms)
-        return _skeleton_map(db, user_id, base, sk, atoms)
+        return _skeleton_map(db, user_id, base, sk, atoms, nodes)
 
     mentioned: dict[UUID, list[learning_map.AtomIn]] = defaultdict(list)
     for atomic_id, entity_id in db.execute(
@@ -100,7 +127,7 @@ def document_map(db: Session, user_id: UUID, source_id: UUID) -> DocumentMapOut:
             .where(NodeMetric.user_id == user_id, NodeMetric.node_kind == "entity", NodeMetric.node_id.in_(mentioned))
         ).all()
     }
-    nodes = graph_view._load_nodes(db, user_id)
+    nodes = nodes if nodes is not None else graph_view._load_nodes(db, user_id)
     stem = source.filename.rsplit(".", 1)[0]
 
     concepts: list[learning_map.ConceptIn] = []
@@ -149,10 +176,10 @@ def document_map(db: Session, user_id: UUID, source_id: UUID) -> DocumentMapOut:
 
 
 def _skeleton_map(db: Session, user_id: UUID, base: DocumentMapOut, sk: DocumentSkeleton,
-                  atoms: dict[UUID, AtomicDocument]) -> DocumentMapOut:
+                  atoms: dict[UUID, AtomicDocument], nodes: dict | None = None) -> DocumentMapOut:
     """골격 지도: 주제 = 묶음(가르치는 순서), 개념 = 골격 개념. 설명은 인용 검증을 통과한 정의(또는 사용자가 쓴 설명)만 —
     통과하지 못했거나 검증하지 못한 정의는 보이지 않는다(LLM 문장을 검증 없이 보이지 않는다). 근거 쪽은 남는다."""
-    nodes = graph_view._load_nodes(db, user_id)
+    nodes = nodes if nodes is not None else graph_view._load_nodes(db, user_id)
     ids = {c["name"]: UUID(c["entity_id"]) for t in sk.topics for c in t["concepts"] if c.get("entity_id")}
     requires: dict[UUID, list[UUID]] = defaultdict(list)
     for r in sk.relations:

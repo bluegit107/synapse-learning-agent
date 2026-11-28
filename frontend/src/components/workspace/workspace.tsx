@@ -11,7 +11,6 @@
 import { Icon } from "@/components/icon";
 import { InfoTip } from "@/components/info-tip";
 import dynamic from "next/dynamic";
-import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { GraphCanvas, type GraphCanvasHandle, type GraphFilter } from "@/components/graph/graph-canvas";
 import { STATE_LABEL } from "@/components/graph/node-inspector";
@@ -23,7 +22,8 @@ import { tk, useT } from "@/i18n";
 import { api } from "@/lib/api";
 import { applyTuning, DEFAULT_TUNING, type GraphTuning } from "@/lib/graph-tuning";
 import { usePresence } from "@/lib/presence";
-import { openScopedQuiz, stashSession } from "@/lib/review-session";
+import { useNotebookNav } from "@/lib/notebook-nav";
+import { openScopedQuiz } from "@/lib/review-session";
 import type { GraphNodeDetailOut, GraphResponse, NodeState, ScopedSessionIn, SourceDocumentOut } from "@/lib/types";
 import { GraphHoverCard } from "@/components/graph/hover-card";
 import { AskDock } from "./ask-dock";
@@ -43,7 +43,7 @@ const TUNING_KEY = "synapse.graph.tuning";
 function readTuning(): GraphTuning {
   try {
     const v = JSON.parse(localStorage.getItem(TUNING_KEY) ?? "null");
-    if (v) return { ...DEFAULT_TUNING, ...v, predicates: { ...DEFAULT_TUNING.predicates, ...v.predicates }, reasons: { ...DEFAULT_TUNING.reasons, ...v.reasons } };
+    if (v) return { ...DEFAULT_TUNING, ...v, predicates: { ...DEFAULT_TUNING.predicates, ...v.predicates } };
   } catch {
     // 저장소가 막혀 있어도 기본값으로
   }
@@ -86,7 +86,7 @@ export function Workspace({ collectionId, fixedView, docId: fixedDoc, scopeDoc, 
   scopeDoc?: string | null;   // 노트북 관계망 범위 — 없으면 노트북의 모든 자료(보기 전환·자료 고르기는 노트북 탭 줄에)
 } = {}) {
   const t = useT();
-  const router = useRouter();
+  const nav = useNotebookNav();
   const [data, setData] = useState<GraphResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -384,8 +384,7 @@ export function Workspace({ collectionId, fixedView, docId: fixedDoc, scopeDoc, 
     try {
       const session = await api.sessionFromCohort(community);
       if (session.card_ids.length === 0) return setNotice(t("이 주제에는 아직 카드가 없습니다."));
-      stashSession({ source: "cohort", label, card_ids: session.card_ids });
-      router.push("/review");
+      nav.startCards(session.card_ids, t("노드군 복습 · {label}", { label }));
     } catch {
       setNotice(t("복습 세션을 만들지 못했습니다."));
     }
@@ -394,7 +393,7 @@ export function Workspace({ collectionId, fixedView, docId: fixedDoc, scopeDoc, 
   // 범위 퀴즈 — 개념 패널 '이 개념 퀴즈', 자료·묶음 ⋯ 메뉴 '퀴즈'
   async function startQuiz(body: ScopedSessionIn, label: string) {
     try {
-      if (!(await openScopedQuiz(body, label, router.push))) setNotice(t("이 범위에는 아직 카드가 없습니다."));
+      if (!(await openScopedQuiz(body, label, nav.startCards))) setNotice(t("이 범위에는 아직 카드가 없습니다."));
     } catch {
       setNotice(t("복습 세션을 만들지 못했습니다."));
     }
@@ -604,7 +603,8 @@ export function Workspace({ collectionId, fixedView, docId: fixedDoc, scopeDoc, 
             />
           )}
 
-          {view === "graph" && !fixedView && <TidyCorner onPick={pick} refreshKey={refreshKey} />}
+          {/* 노트북 관계망에서도 '정리 필요'(병합·관계 검토 큐) 입구 — 새 노트북 화면에서 끊겼던 것(11-28 회귀 점검) */}
+          {view === "graph" && fixedView !== "map" && <TidyCorner onPick={pick} refreshKey={refreshKey} />}
           {view === "graph" && debugPanel.mounted && (
             <GraphTuningPanel
               tuning={tuning}

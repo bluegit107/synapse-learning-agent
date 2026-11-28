@@ -13,6 +13,7 @@ import { tk, useI18n } from "@/i18n";
 import { api } from "@/lib/api";
 import type { Milestone, Recurrence, SourceDocumentOut, Task, TaskInput } from "@/lib/types";
 import { isImportant, STATUS_LABEL, STATUSES } from "./shared";
+import { conceptHref } from "@/lib/reader-link";
 
 const RECUR: { value: Recurrence | ""; label: string }[] = [
   { value: "", label: tk("반복 없음") },
@@ -219,7 +220,7 @@ export function TaskDrawer({ task, milestones, closing, onChange, onDelete, onCl
           <Field icon="graph" label={t("개념")}>
             {task.entity ? (
               <span className="link-val">
-                <Link href={`/library?node=${task.entity.id}`}>{task.entity.name}</Link>
+                <Link href={conceptHref(task.entity.id)}>{task.entity.name}</Link>
                 {task.entity.state && <StateBadge state={task.entity.state} />}
                 <button type="button" className="icon-btn sm" onClick={() => onChange({ entity_id: null })} aria-label={t("개념 연결 해제")}>
                   <Icon name="x" size={13} />

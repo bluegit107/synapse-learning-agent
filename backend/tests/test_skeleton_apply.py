@@ -1,7 +1,8 @@
+import pytest
+
 """학습 골격 추출·반영·지도(~S4) — Postgres 필요(없으면 skip). LLM·임베딩은 가짜(과금 0)."""
 import uuid
 
-import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
@@ -12,7 +13,7 @@ from app.main import app
 from app.models import AtomicDocument, DocumentSkeleton, Entity, Mention, Relation, SourceDocument, User
 from app.schemas import SkeletonConceptOut, SkeletonEdgeOut, SkeletonEdgesOut, SkeletonOut, SkeletonTopicOut
 
-pytestmark = [pytest.mark.usefixtures("legacy_pipeline")]  # v1 경로(LLM 분해·골격 S1)를 검증한다 — v2는 test_concept_map
+pytestmark = [pytest.mark.usefixtures("canned_map")]  # 캔드 골격(SkeletonOut)으로 반영·검수를 검증한다 — 맵-리듀스 자체는 test_concept_map
 
 
 class SameVector:
@@ -31,7 +32,7 @@ def _setup(db, client):
     tok = client.post("/auth/register", json={"email": email, "password": "correct horse battery"}).json()["access_token"]
     user = db.query(User).filter_by(email=email).one()
     src = SourceDocument(user_id=user.id, filename="wells.md", file_type="md", content_hash=uuid.uuid4().hex,
-                         storage_path="/nonexistent/wells.md", status="ready", lang="en", profile="quantitative")
+                         storage_path="/nonexistent/wells.md", status="ready", lang="en", profile="procedure")
     other = SourceDocument(user_id=user.id, filename="other.md", file_type="md", content_hash=uuid.uuid4().hex,
                            storage_path="/nonexistent/other.md", status="ready", lang="en")
     db.add_all([src, other])

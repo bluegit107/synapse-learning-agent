@@ -1,9 +1,10 @@
+import pytest
+
 """개념 검수 API — 고치면 지도·그래프가 따라오고, 다시 반영·다시 처리해도 덮이지 않는다.
 Postgres 필요(없으면 skip). LLM·임베딩은 가짜(과금 0)."""
 import uuid
 from datetime import UTC, datetime
 
-import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
@@ -24,7 +25,7 @@ from app.models import (
 )
 from app.schemas import SkeletonConceptOut, SkeletonEdgeOut, SkeletonEdgesOut, SkeletonOut, SkeletonTopicOut
 
-pytestmark = [pytest.mark.usefixtures("legacy_pipeline")]  # v1 경로(LLM 분해·골격 S1)를 검증한다 — v2는 test_concept_map
+pytestmark = [pytest.mark.usefixtures("canned_map")]  # 캔드 골격(SkeletonOut)으로 반영·검수를 검증한다 — 맵-리듀스 자체는 test_concept_map
 
 
 class SameVector:
@@ -41,7 +42,7 @@ def _register(db, client):
 def _setup(db, client):
     user, h = _register(db, client)
     src = SourceDocument(user_id=user.id, filename="procs.md", file_type="md", content_hash=uuid.uuid4().hex,
-                         storage_path="/nonexistent/procs.md", status="ready", lang="en", profile="engineering")
+                         storage_path="/nonexistent/procs.md", status="ready", lang="en", profile="procedure")
     db.add(src)
     db.flush()
     bodies = ["A process is a running program with its own address space.",

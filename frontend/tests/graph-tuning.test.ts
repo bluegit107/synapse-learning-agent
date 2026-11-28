@@ -7,7 +7,7 @@ import type { GraphEdge, GraphNode, GraphResponse } from "../src/lib/types.ts";
 const node = (id: string, extra: Partial<GraphNode> = {}): GraphNode => ({
   id, label: id, kind: "entity", pagerank: 0.1, community: 1, fragility: null, degree: 0, state: "unlearned",
   card_count: 0, prereq_depth: null, category: null, source_ids: [], mention_count: 3, doc_count: 1,
-  promoted_reason: "frequency", code_like: false, ...extra,
+  code_like: false, ...extra,
 });
 const edge = (s: string, t: string, extra: Partial<GraphEdge> = {}): GraphEdge => ({
   source: s, target: t, predicate: "RELATED_TO", cross_cluster: false, confidence: 0.8, support: 1, ...extra,
@@ -41,12 +41,12 @@ test("노드마다 상위 k개 — 허브의 간선이 줄고, mutual이면 더 
   assert.equal(applyTuning(g, tune({ topK: 2, mutual: true })).stats.edges, 2); // 허브의 상위 2개만
 });
 
-test("노드 거르기 — 코드 모양·언급 수·승격 이유, 거른 뒤 고립 숨김", () => {
+test("노드 거르기 — 코드 모양·언급 수, 거른 뒤 고립 숨김", () => {
   const g = graph(
-    [node("sem"), node("rio_readn", { code_like: true }), node("item", { mention_count: 1 }), node("Intro", { promoted_reason: "heading" })],
+    [node("sem"), node("rio_readn", { code_like: true }), node("item", { mention_count: 1 }), node("Intro", { mention_count: 1 })],
     [edge("sem", "rio_readn"), edge("sem", "item")],
   );
-  const r = applyTuning(g, tune({ hideCodeLike: true, minMentions: 2, reasons: { frequency: true, heading: false, user: true }, hideIsolated: true }));
+  const r = applyTuning(g, tune({ hideCodeLike: true, minMentions: 2, hideIsolated: true }));
   assert.deepEqual(r.data.nodes.map((n) => n.id), []);
   const r2 = applyTuning(g, tune({ hideCodeLike: true }));
   assert.deepEqual(r2.data.nodes.map((n) => n.id).sort(), ["Intro", "item", "sem"]);

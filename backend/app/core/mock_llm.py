@@ -28,8 +28,7 @@ import json
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any, TypeVar
-from uuid import UUID
+from typing import TypeVar
 
 from pydantic import BaseModel
 
@@ -48,24 +47,28 @@ from app.core.llm import (
 from app.core.skeleton import norm
 from app.core.vision import PageFigureOut, PageTranscriptOut
 from app.schemas import (
-    AnswerOut,
     AssistantComposeClaim,
     AssistantComposeOut,
-    AtomicDecomposeOut,
-    AtomicOut,
     CardTranslationOut,
-    ClaimOut,
+    ConceptCardGen,
+    ConceptCardsGen,
+    ConceptExplainGen,
     CourseItemDraft,
     CourseItemsOut,
+    ExamStyleGen,
+    ExplainSentenceGen,
     GeneratedCardDraft,
     LectureNoteOut,
     MergeVerdictOut,
-    PairJudgementOut,
+    MockGenOut,
+    MockItemGen,
     QuizGenItem,
     QuizGenOut,
-    RelationBatchOut,
     SkeletonEdgeOut,
     SkeletonEdgesOut,
+    StudioGen,
+    StudioLineGen,
+    StudioSectionGen,
     WebComposeOut,
 )
 
@@ -108,65 +111,8 @@ def _sentences(text: str) -> list[str]:
     return [s.strip() for s in _SENTENCE_SPLIT.split(text) if s.strip()]
 
 
-def decompose(user: str) -> AtomicDecomposeOut:
-    path = _between(user, "상위 제목 경로: ", "\n").strip()
-    fallback_title = path.split(" > ")[-1] if path and path != "(제목 없음)" else "개요"
-    chunk = _between(user, "---\n", "\n---")
-    atoms: list[AtomicOut] = []
-    title = fallback_title
-    for block in re.split(r"\n\s*\n", chunk):
-        lines = [ln for ln in block.strip().splitlines() if ln.strip()]
-        body_lines = []
-        for ln in lines:
-            m = _HEADING.match(ln.strip())
-            if m:
-                title = m.group(1).strip()
-            else:
-                body_lines.append(ln)
-        body = "\n".join(body_lines).strip()
-        if not body or all(ln.lstrip().startswith(">") for ln in body_lines):
-            continue
-        tag = next((t for cues, t in _FUNCTION_CUES if any(c in body for c in cues)), "fact")
-        atoms.append(AtomicOut(title=title, body_md=body, tag_candidates=_BOLD.findall(body)[:5], function_tag=tag))
-    return AtomicDecomposeOut(atoms=atoms)
-
-
 _PAIR_LINE = re.compile(r"^(\d+)\. A=(.+?) \| B=(.+?) \| 근거: (.+)$", re.MULTILINE)
 _EVIDENCE = re.compile(r"^\[E(\d+)\] ", re.MULTILINE)
-
-
-def relate(user: str) -> RelationBatchOut:
-    evidence_part = _between(user, "근거 문서:\n", "\n\n판정할 쌍")
-    starts = [(int(m.group(1)), m.end()) for m in _EVIDENCE.finditer(evidence_part)]
-    texts: dict[int, str] = {}
-    for n, (idx, pos) in enumerate(starts):
-        end = evidence_part.rfind("\n\n[E", pos, starts[n + 1][1]) if n + 1 < len(starts) else len(evidence_part)
-        texts[idx] = _strip_md(evidence_part[pos:end if end > 0 else len(evidence_part)])
-    out: list[PairJudgementOut] = []
-    for m in _PAIR_LINE.finditer(user):
-        pair, a, b = int(m.group(1)), m.group(2).strip(), m.group(3).strip()
-        ev_ids = [int(x) for x in re.findall(r"E(\d+)", m.group(4))]
-        verdict = PairJudgementOut(pair=pair, predicate="NONE", subject="B", confidence=0.0)
-        for e in ev_ids:
-            for sentence in _sentences(texts.get(e, "")):
-                low = sentence.lower()
-                # 한쪽 이름이 다른 쪽에 포함되면("해저드" ⊂ "데이터 해저드") 긴 이름을 가린 뒤 짧은 이름을 찾는다
-                la, lb = a.lower(), b.lower()
-                long_, short = (la, lb) if len(la) >= len(lb) else (lb, la)
-                masked = low.replace(long_, "\0" * len(long_)) if short in long_ else low
-                ia = low.find(la) if la == long_ else masked.find(la)
-                ib = low.find(lb) if lb == long_ else masked.find(lb)
-                if ia < 0 or ib < 0:
-                    continue
-                predicate = next((p for cues, p in _CUES if any(c in sentence for c in cues)), "RELATED_TO")
-                verdict = PairJudgementOut(
-                    pair=pair, predicate=predicate, subject="A" if ia <= ib else "B", confidence=0.9, evidence=e,
-                )
-                break
-            if verdict.predicate != "NONE":
-                break
-        out.append(verdict)
-    return RelationBatchOut(judgements=out)
 
 
 def _strip_md(text: str) -> str:
@@ -228,24 +174,6 @@ def card(user: str) -> GeneratedCardDraft:
         type="recall", question=question, answer=answer,
         translation=CardTranslationOut(question=f"[번역] {question}", answer=f"[번역] {answer}") if translate else None,
     )
-
-
-def answer(user: str) -> AnswerOut:
-    question = _between(user, "질문: ", "\n").strip()
-    contexts: list[tuple[UUID, str]] = []
-    current: list[Any] | None = None
-    for line in _between(user, "컨텍스트:\n", "\n\n위 컨텍스트만").splitlines():
-        m = _CONTEXT_LINE.match(line)
-        if m:
-            current = [UUID(m.group(1)), m.group(2)]
-            contexts.append(current)  # type: ignore[arg-type]
-        elif current is not None:
-            current[1] += "\n" + line
-    if not contexts:
-        return AnswerOut(claims=[])
-    q_grams = _bigrams(question)
-    ranked = sorted(contexts, key=lambda c: len(q_grams & _bigrams(c[1])), reverse=True)
-    return AnswerOut(claims=[ClaimOut(text=body.strip(), source_ids=[cid]) for cid, body in ranked[:2]])
 
 
 def merge_verdict(user: str) -> MergeVerdictOut:
@@ -386,7 +314,9 @@ def lecture_note(user: str) -> LectureNoteOut:
     """수업 메모 — 최근 녹음의 마지막 문장을 그대로 인용하고 앞에 '강조:'를 붙인다."""
     heard = _between(user, "## 최근 녹음\n", "\n\n")
     last = (_sentences(heard) or [heard.strip()])[-1]
-    return LectureNoteOut(note=f"강조: {last}"[:80], quote=last)
+    slide = _between(user, "## 지금 쪽 슬라이드\n", "\n\n") if "## 지금 쪽 슬라이드\n" in user else ""
+    anchor = next((ln.strip("#- ").strip() for ln in slide.splitlines() if ln.strip("#- ").strip()), "")
+    return LectureNoteOut(note=f"강조: {last}"[:80], quote=last, anchor=anchor)
 
 
 _COURSE_CUE = re.compile(r"(과제|숙제|assignment|homework)|(시험|중간고사|기말고사|exam)|(휴강|보강|공지)|(중요|꼭\s*기억)", re.IGNORECASE)
@@ -441,11 +371,82 @@ def _bigrams(text: str) -> set[str]:
     return {t[i : i + 2] for i in range(len(t) - 1)}
 
 
+_EVIDENCE = re.compile(r"\[E(\d+)\] [^\n]*\n(.*?)(?=\n\n\[E\d+\]|\n\n|\Z)", re.DOTALL)
+
+
+def _concept_cards(user: str):
+    """개념마다 카드(측정 하네스 배선 확인용) — 근거 E번호마다 첫 문장을 답으로, 요청 장수만큼 번갈아."""
+    name = _between(user, "## 개념: ", "\n").split(" (=")[0].strip() or "this concept"
+    ev = [(int(i), body.strip()) for i, body in _EVIDENCE.findall(user)] or [(1, name)]
+    n = int(m.group(1)) if (m := re.search(r"카드 (\d+)장", user)) else 1
+    return [ConceptCardGen(type="recall", ref=ev[k % len(ev)][0],
+                           question=f"What does the material say about {name}?" + (f" ({k + 1})" if k else ""),
+                           answer=_grounded_prefix(ev[k % len(ev)][1])) for k in range(n)]
+
+
+def concept_cards(user: str) -> ConceptCardsGen:
+    return ConceptCardsGen(cards=_concept_cards(user))
+
+
+def concept_explain(user: str) -> ConceptExplainGen:
+    m = re.search(r"\[S1\] [^\n]*\n(.*?)(?=\n\[S\d+\]|\n\n|\Z)", user, re.DOTALL)
+    return ConceptExplainGen(sentences=[ExplainSentenceGen(kind="doc", refs=[1], text=_grounded_prefix((m.group(1) if m else "설명").strip()))])
+
+
+def exam_style(user: str) -> ExamStyleGen:
+    """출제 경향 — 메모에 '서술'이 있으면 서술형을 늘린다(규칙 흉내)."""
+    essay = 40 if "서술" in user else 10
+    return ExamStyleGen(mcq=90 - essay, short=10, essay=essay, difficulty="medium",
+                        tips=["정의보다 차이를 묻는다"], emphasis=[])
+
+
+_MOCK_BLOCK = re.compile(r"^\[(A\d+)\] \((객관식|단답형|서술형)\) (.*?)\n(.*?)(?=\n\n\[A\d+\] |\n\n문제 \d+개)", re.DOTALL | re.MULTILINE)
+_MOCK_KIND = {"객관식": "mcq", "단답형": "short", "서술형": "essay"}
+
+
+def mock_exam(user: str) -> MockGenOut:
+    """모의고사 — 조각마다 지정된 유형으로: 객관식은 퀴즈 규칙, 단답은 제목, 서술은 첫 두 문장을 모범답안으로."""
+    items = []
+    for i, (ref, label, title, body) in enumerate(_MOCK_BLOCK.findall(user)):
+        sents = _sentences(_strip_md(body)) or [title]
+        kind = _MOCK_KIND[label]
+        if kind == "mcq":
+            right = sents[0][:120]
+            choices = [f"{title}의 반대 설명", f"{title}와 무관한 정의", f"{title}의 예외"]
+            choices.insert(i % 4, right)
+            items.append(MockItemGen(explanation=f"원문: {right}", kind=kind, question=f"{title}에 대한 설명으로 옳은 것은?",
+                                     choices=choices, answer_index=i % 4, ref=ref))
+        elif kind == "short":
+            items.append(MockItemGen(explanation=f"원문: {sents[0][:120]}", kind=kind, question=f"다음 설명에 해당하는 용어는? {sents[0][:100]}",
+                                     answer=title[:40], accept=[], ref=ref))
+        else:
+            items.append(MockItemGen(explanation=f"원문: {sents[0][:120]}", kind=kind, question=f"{title}에 대해 설명하시오.",
+                                     answer=" ".join(sents[:2])[:400], rubric=[s[:80] for s in (sents + sents)[:2]], ref=ref))
+    return MockGenOut(items=items)
+
+
+_STUDIO_BLOCK = re.compile(r"^\[(S\d+)\] (.*?)\n(.*?)(?=\n\n\[S\d+\] |\n\nJSON으로)", re.DOTALL | re.MULTILINE)
+
+
+def studio(user: str) -> StudioGen:
+    """스튜디오 — 근거 조각마다 첫 문장을 그대로 한 줄로(인용 검증을 통과하게). 오디오는 A·B 번갈아 + 연결 말 한 줄."""
+    blocks = _STUDIO_BLOCK.findall(user)
+    audio = "오디오 개요" in user.split("## 근거 조각")[0]
+    lines = []
+    for i, (ref, title, body) in enumerate(blocks):
+        first = (_sentences(_strip_md(body)) or [title])[0][:160]
+        lines.append(StudioLineGen(text=first, refs=[ref], label=None if audio else title[:30], speaker=("A" if i % 2 == 0 else "B") if audio else None))
+    if audio:
+        lines.insert(0, StudioLineGen(text="좋아요, 함께 시작해 볼까요?", refs=[], speaker="B"))
+        return StudioGen(title="대화", sections=[StudioSectionGen(heading="대화", lines=lines)])
+    half = max(1, len(lines) // 2)
+    return StudioGen(title="정리", sections=[StudioSectionGen(heading="핵심", lines=lines[:half]),
+                                           StudioSectionGen(heading="더 보기", lines=lines[half:] or lines[:1])])
+
 _HANDLERS = {
-    "AtomicDecomposeOut": decompose,
+    "ConceptCardsGen": concept_cards,
+    "ConceptExplainGen": concept_explain,
     "GeneratedCardDraft": card,
-    "RelationBatchOut": relate,
-    "AnswerOut": answer,
     "MergeVerdictOut": merge_verdict,
     "PageTranscriptOut": page_transcript,
     "DocumentProfileOut": document_profile,
@@ -456,6 +457,9 @@ _HANDLERS = {
     "WebComposeOut": web_compose,
     "LectureNoteOut": lecture_note,
     "QuizGenOut": quiz,
+    "ExamStyleGen": exam_style,
+    "MockGenOut": mock_exam,
+    "StudioGen": studio,
     "CourseItemsOut": course_items,
 }
 
@@ -477,11 +481,12 @@ class HeuristicMockLLMProvider(MockLLMProvider):
         max_repair_attempts: int = 1,
         images: Sequence[ImageInput] = (),
         check: Check | None = None,
+        max_tokens: int | None = None,
     ) -> LLMResult:
         name = schema_name or schema.__name__
         if self.responses.get(name):
             return super().structured(schema, system=system, user=user, schema_name=schema_name, images=images,
-                                      max_repair_attempts=max_repair_attempts, check=check)
+                                      max_repair_attempts=max_repair_attempts, check=check, max_tokens=max_tokens)
         handler = _HANDLERS.get(name)
         if handler is None:
             raise StructuredOutputError(f"HeuristicMockLLMProvider: '{name}' 규칙이 없습니다")

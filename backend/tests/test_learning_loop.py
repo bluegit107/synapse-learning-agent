@@ -9,11 +9,11 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from app.agents import curator, metrics, qa, reviews
+from app.agents import cards, curator, metrics, reviews
 from app.agents._retrieval import dense_search, fetch_bodies, graph_search, sparse_search
 from app.core.llm import MockLLMProvider
 from app.models import AtomicDocument, Card, Entity, MergeSuggestion, Relation, SourceDocument, User
-from app.schemas import AnswerOut, ClaimOut, GeneratedCardDraft
+from app.schemas import GeneratedCardDraft
 
 
 class SemanticFakeEmbedder:
@@ -119,57 +119,6 @@ def test_fetch_bodies_only_returns_requested_ids(db):
 # --- QA(검색+생성+검증) --------------------------------------------------------------------
 
 
-def test_answer_returns_grounded_true_when_claim_cites_valid_id(db):
-    user = _make_user(db)
-    source = _make_source(db, user.id)
-    embedder = SemanticFakeEmbedder()
-    atomic = _make_atomic(db, user.id, source.id, "FSRS", "FSRS는 간격 반복 스케줄링 알고리즘이다", embedder)
-    db.commit()
-
-    llm = MockLLMProvider()
-    llm.register("AnswerOut", AnswerOut(claims=[
-        ClaimOut(text="FSRS는 간격 반복 스케줄링 알고리즘이다.", source_ids=[atomic.id]),
-    ]))
-
-    res = qa.answer("FSRS가 뭐야?", user.id, db=db, llm=llm, embedder=embedder)
-
-    assert res.grounded is True
-    assert res.citations == [atomic.id]
-    assert res.rejected_count == 0
-    # 문장별 인용: 문장 → 근거 번호, 근거 → 원자문서·원본 문서
-    assert [c.source_ids for c in res.claims] == [[atomic.id]]
-    assert [(s.id, s.title, s.source_filename) for s in res.sources] == [(atomic.id, "FSRS", "x.md")]
-
-
-def test_answer_hallucinated_source_id_is_rejected_not_shown(db):
-    user = _make_user(db)
-    source = _make_source(db, user.id)
-    embedder = SemanticFakeEmbedder()
-    _make_atomic(db, user.id, source.id, "FSRS", "FSRS는 간격 반복 스케줄링 알고리즘이다", embedder)
-    db.commit()
-
-    fake_id = uuid.uuid4()
-    llm = MockLLMProvider()
-    llm.register("AnswerOut", AnswerOut(claims=[
-        ClaimOut(text="지어낸 문장", source_ids=[fake_id]),
-    ]))
-
-    res = qa.answer("FSRS가 뭐야?", user.id, db=db, llm=llm, embedder=embedder)
-
-    assert res.grounded is False
-    assert res.answer == qa.NO_GROUNDING_MESSAGE
-    assert res.citations == []
-
-
-def test_answer_no_corpus_returns_not_grounded(db):
-    user = _make_user(db)
-    embedder = SemanticFakeEmbedder()
-    llm = MockLLMProvider()
-    res = qa.answer("아무 문서도 없는데 뭐가 답이야?", user.id, db=db, llm=llm, embedder=embedder)
-    assert res.grounded is False
-    assert res.answer == qa.NO_GROUNDING_MESSAGE
-
-
 # --- 카드 생성 ------------------------------------------------------------------------------
 
 
@@ -185,7 +134,7 @@ def test_generate_card_persists_when_answer_matches_body(db):
         type="recall", question="FSRS는 무엇의 일종인가?", answer="FSRS는 간격 반복 스케줄링 알고리즘이다",
     ))
 
-    out = qa.generate_cards_for_atomic(atomic.id, user.id, db=db, llm=llm, embedder=embedder)
+    out = cards.generate_expression_card(atomic.id, user.id, db=db, llm=llm, embedder=embedder)
 
     assert len(out) == 1
     assert out[0].source_ids == [atomic.id]
@@ -206,7 +155,7 @@ def test_generate_card_rejected_when_answer_unrelated_to_body(db):
         type="recall", question="아무 관계 없는 질문", answer="완전히 다른 주제의 엉뚱한 답변 내용입니다",
     ))
 
-    out = qa.generate_cards_for_atomic(atomic.id, user.id, db=db, llm=llm, embedder=embedder)
+    out = cards.generate_expression_card(atomic.id, user.id, db=db, llm=llm, embedder=embedder)
 
     assert out == []
     assert db.query(Card).filter_by(atomic_id=atomic.id).count() == 0
@@ -354,29 +303,6 @@ def test_bulk_approve_merges_and_skips_invalid(db):
     assert db.get(Entity, b.id) is None
 
 
-def test_answer_survives_reranker_failure_with_rrf_order(db):
-    """재랭커는 선택 단계 — 모델명 오설정(OpenRouter 400) 같은 장애가 답변 전체를 500으로 죽이면 안 된다."""
-    import httpx
-
-    class BrokenReranker:
-        model = "broken/reranker"
-
-        def rerank(self, query, documents, top_n):
-            raise httpx.HTTPStatusError("400", request=httpx.Request("POST", "http://x"), response=httpx.Response(400))
-
-    user = _make_user(db)
-    source = _make_source(db, user.id)
-    embedder = SemanticFakeEmbedder()
-    atomic = _make_atomic(db, user.id, source.id, "FSRS", "FSRS는 간격 반복 스케줄링 알고리즘이다", embedder)
-    db.commit()
-    llm = MockLLMProvider()
-    llm.register("AnswerOut", AnswerOut(claims=[
-        ClaimOut(text="FSRS는 간격 반복 스케줄링 알고리즘이다.", source_ids=[atomic.id]),
-    ]))
-    res = qa.answer("FSRS가 뭐야?", user.id, db=db, llm=llm, embedder=embedder, reranker=BrokenReranker())
-    assert res.grounded is True
-
-
 def test_node_detail_lists_each_neighbor_once(db):
     """A→B와 B→A가 둘 다 RELATED_TO면 '관련 개념'에 B가 두 번 나와 프론트 React key가 겹쳤다(실데이터 재현)."""
     from app.agents import graph_view
@@ -418,7 +344,7 @@ def test_node_detail_reports_measured_review_counts(db):
     db.add(concept)
     db.flush()
     db.add(Mention(atomic_id=atom.id, entity_id=concept.id, confidence=1.0))
-    card = Card(user_id=user.id, atomic_id=atom.id, card_type="recall", question="q", answer="a",
+    card = Card(user_id=user.id, atomic_id=atom.id, entity_id=concept.id, card_type="recall", question="q", answer="a",
                 source_ids=[atom.id], due=datetime.now(UTC), state="review")
     db.add(card)
     db.flush()
@@ -444,9 +370,9 @@ def test_concepts_for_cards_reports_learning_state_of_touched_concepts(db):
     db.flush()
     db.add_all([Mention(atomic_id=a1.id, entity_id=e1.id, confidence=1.0), Mention(atomic_id=a2.id, entity_id=e2.id, confidence=1.0)])
     db.add(Relation(user_id=user.id, subject_id=e1.id, object_id=e2.id, predicate="RELATED_TO", confidence=0.9))
-    c1 = Card(user_id=user.id, atomic_id=a1.id, card_type="recall", question="q", answer="a",
+    c1 = Card(user_id=user.id, atomic_id=a1.id, entity_id=e1.id, card_type="recall", question="q", answer="a",
               source_ids=[a1.id], due=datetime.now(UTC), state="learning")
-    c2 = Card(user_id=user.id, atomic_id=a2.id, card_type="recall", question="q", answer="a",
+    c2 = Card(user_id=user.id, atomic_id=a2.id, entity_id=e2.id, card_type="recall", question="q", answer="a",
               source_ids=[a2.id], due=datetime.now(UTC), state="learning")
     db.add_all([c1, c2])
     db.commit()

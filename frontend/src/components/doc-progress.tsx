@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { tk, type T, useT } from "@/i18n";
-import { STAGE_LABEL } from "@/lib/document-status";
+import { type T, useT } from "@/i18n";
+import { statusText } from "@/lib/document-status";
 import type { SourceDocumentOut } from "@/lib/types";
 
 // 처리 상태 막대. 진행률·남은 시간은 백엔드가 과거 처리 속도로 추정한 값을 그대로 보여준다.
@@ -59,11 +59,14 @@ export function DocProgress({ doc, compact = false }: { doc: SourceDocumentOut; 
         <span style={{ width: `${pct}%` }} />
       </div>
       <p className="hint">
-        {t(STAGE_LABEL[p.stage ?? ""] ?? tk("처리 중"))}
-        {doc.atomic_count > 0 && " · " + t("원자문서 {n}개 생성됨", { n: doc.atomic_count })}
+        {statusText(doc, t)}
         {eta && ` · ${eta}`}
         {!compact && " · " + t("다른 화면으로 가도 계속 처리됩니다")}
       </p>
+      {/* 개념 지도가 절마다 찾은 개념 — 차례로 보인다. 리듀스에서 합쳐질 수 있어 지도에는 아직 그리지 않는다 */}
+      {!compact && (p.recent_concepts?.length ?? 0) > 0 && (
+        <p className="doc-progress-concepts">{p.recent_concepts!.map((n) => <span key={n} className="tag">{n}</span>)}</p>
+      )}
     </div>
   );
 }

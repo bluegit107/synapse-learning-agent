@@ -5,26 +5,6 @@ core/citation.py의 결정적 코드가 한다. LLM 호출 자체는 agents/qa.p
 """
 from __future__ import annotations
 
-from uuid import UUID
-
-ANSWER_SYSTEM_PROMPT = """당신은 제공된 문서 근거로만 답하는 도구입니다. 규칙:
-
-1. 아래 컨텍스트(각 문서 앞에 [id]가 붙어 있습니다)에 있는 내용만 사용하세요.
-2. 답변을 문장 단위 claim으로 나누고, 각 claim에 그 내용의 근거가 된 문서 id들을
-   source_ids에 붙이세요. 근거 없는 claim을 만들지 마세요.
-3. 컨텍스트에 질문에 대한 답이 없으면 claims를 빈 배열로 두세요. 없는 내용을 지어내지
-   마세요 — 기권이 틀린 답보다 낫습니다.
-4. 한 claim이 여러 문서로 뒷받침되면 source_ids에 전부 나열하세요.
-"""
-
-
-def build_answer_prompt(question: str, contexts: list[tuple[UUID, str]]) -> str:
-    if not contexts:
-        return f"질문: {question}\n\n컨텍스트: (검색된 문서 없음)\n\nclaims를 빈 배열로 반환하세요."
-    context_block = "\n\n".join(f"[{cid}] {body}" for cid, body in contexts)
-    return f"질문: {question}\n\n컨텍스트:\n{context_block}\n\n위 컨텍스트만 근거로 답변을 claim 단위로 생성하세요."
-
-
 CARD_SYSTEM_PROMPT = """당신은 학습 카드를 만드는 도구입니다. 규칙:
 
 1. 주어진 원자 문서 하나의 내용만으로 답할 수 있는 문제를 만드세요. 코드 예제의 이름(예: fork4)이 아니라

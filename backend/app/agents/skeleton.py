@@ -9,7 +9,6 @@ from __future__ import annotations
 import logging
 import time
 from datetime import UTC, datetime
-from pathlib import Path
 from uuid import UUID
 
 from sqlalchemy import delete, select, update
@@ -17,37 +16,29 @@ from sqlalchemy.orm import Session
 
 from app.agents import metrics
 from app.agents._shared import llm_call_row, lock_user
-from app.agents.qa import _make_similarity_fn
-from app.config import get_settings
+from app.agents.cards import make_similarity_fn as _make_similarity_fn
 from app.core import citation
 from app.core import concept_map as cmap
-from app.core.anchoring import heading_pages
-from app.core.backmatter import strip_back_matter
 from app.core.concept_review import ensure_ids
 from app.core.doc_profile import brief
 from app.core.lang import detect_language
 from app.core.llm import LLMProvider, LLMTransportError, StructuredOutputError
 from app.core.normalize import norm_key
-from app.core.outline import restore_structure
-from app.core.parsing import parse_source_detailed
 from app.core.providers import EmbeddingProvider
 from app.core.skeleton import (
     DROPPED_EDGE,
     RELATION_SYSTEM_PROMPT,
-    SYSTEM_PROMPT,
     AtomIndex,
     AtomItem,
-    OutlineItem,
     VerifiedConcept,
     VerifiedSkeleton,
     build_relation_prompt,
-    build_user_prompt,
+    profile_module_key,
     relation_ids_problem,
     relaxed_edges,
     verify,
     verify_relations,
 )
-from app.core.structure import build_sections
 from app.models import (
     AtomicDocument,
     DocumentSection,
@@ -63,21 +54,6 @@ log = logging.getLogger(__name__)
 
 # 골격 개념 종류 → entities.entity_type(EntityType). 나머지는 concept
 _ENTITY_TYPE = {"person": "person", "event": "event", "period": "event", "institution": "organization"}
-
-
-def _outline(db: Session, src: SourceDocument) -> list[OutlineItem]:
-    secs = list(db.scalars(select(DocumentSection).where(DocumentSection.source_id == src.id).order_by(DocumentSection.order_in_source)))
-    if secs:
-        return [OutlineItem(s.level, s.title, s.page + 1 if s.page is not None else None) for s in secs if s.level <= 3]
-    # S0(본문 목차 복원)보다 먼저 처리된 문서 — 원본에서 prepare_document와 같은 순서로 목차만 다시 만든다(DB 쓰기 없음)
-    try:
-        parsed = parse_source_detailed(Path(src.storage_path).read_bytes(), src.file_type)
-    except OSError:
-        return []
-    body, _ = restore_structure(strip_back_matter(parsed.text)[0])
-    pages = heading_pages(parsed.text, parsed.page_spans)
-    return [OutlineItem(s.level, s.title, pages[s.title] + 1 if s.title in pages else None)
-            for s in build_sections(body) if s.path and s.level <= 3]
 
 
 def _log_call(db: Session, src: SourceDocument, llm: LLMProvider, purpose: str, res, t0: float, error: str | None = None) -> None:
@@ -100,6 +76,19 @@ def check_definitions(vs: VerifiedSkeleton, atoms: list[AtomicDocument], embedde
     return [ch.is_publishable for ch in res.claims]
 
 
+RECENT_CONCEPTS = 6   # 처리 화면에 차례로 보이는 최근 개념 이름 수
+
+
+def _map_progress(db: Session, src: SourceDocument, done: int, total: int, known: list) -> None:
+    """개념 지도 진행("개념 N개 · 절 x/y"와 찾은 이름이 차례로). 절이 끝날 때마다 기록한다 —
+    처리 화면은 5초마다 읽는다. 리듀스에서 합쳐질 수 있어 노드는 미리 그리지 않는다(C)."""
+    p = dict(src.progress or {})
+    p.update(sections_total=total, sections_done=done, concepts_found=len(known),
+             recent_concepts=[k.name for k in known[-RECENT_CONCEPTS:]][::-1])
+    src.progress = p   # JSONB는 새 객체로
+    db.commit()
+
+
 def _map_reduce(db: Session, src: SourceDocument, llm: LLMProvider, atoms: list[AtomicDocument],
                 items: list[AtomItem]) -> SkeletonOut:
     """개념 지도 맵-리듀스(core/concept_map). 절마다 원문 전문 + 지금까지의 개념 목록 → 개념, 끝에 목록만 보고 정리.
@@ -108,21 +97,25 @@ def _map_reduce(db: Session, src: SourceDocument, llm: LLMProvider, atoms: list[
     section_of = [sec_title.get(a.section_id, "") for a in atoms]
     doc_brief = brief(src.doc_profile)
     known: list[cmap.Known] = []
-    for sec in cmap.sections(items, section_of):
+    secs = list(cmap.sections(items, section_of))
+    _map_progress(db, src, 0, len(secs), known)
+    for n, sec in enumerate(secs, 1):
         ids = {k.kid for k in known}
         t0 = time.perf_counter()
         try:
             res = llm.structured(cmap.SectionConceptsOut, system=cmap.MAP_SYSTEM_PROMPT, temperature=0.0,
-                                 user=cmap.build_map_prompt(src.filename, src.profile, sec, items, known, lang=src.lang, brief=doc_brief),
+                                 user=cmap.build_map_prompt(src.filename, profile_module_key(src.profile, src.profile_signals), sec, items, known, lang=src.lang, brief=doc_brief),
                                  check=lambda out, sec=sec, ids=ids: cmap.map_problem(out, sec, ids))
         except LLMTransportError:
             raise    # 모델 서버에 닿지 못함 — 단계를 멈춘다(호출부가 예전 관계로 되돌린다)
         except StructuredOutputError as exc:
             # 고쳐 내게 해도 틀린 절 하나는 건너뛴다 — 그 절의 개념은 다른 절·리듀스가 받거나 빠진다(문서 전체를 버리지 않는다)
             _log_call(db, src, llm, "concept_map", None, t0, error=str(exc)[:500])
+            _map_progress(db, src, n, len(secs), known)
             continue
         _log_call(db, src, llm, "concept_map", res, t0)
         cmap.absorb(known, res.parsed, sec)
+        _map_progress(db, src, n, len(secs), known)
     if not known:
         # 개념이 하나도 없으면 실패로 올린다 — 빈 골격을 반영하면 이 문서의 노드(승격 게이트 결과)가 전부 지워진다.
         # 호출부(_skeleton_stage)가 예전 방식(공출현 관계)으로 되돌아간다
@@ -138,7 +131,7 @@ def _map_reduce(db: Session, src: SourceDocument, llm: LLMProvider, atoms: list[
 
 
 def extract(db: Session, source_id: UUID, *, llm: LLMProvider, rel_llm: LLMProvider | None = None,
-            embedder: EmbeddingProvider, max_chars: int = 60_000) -> DocumentSkeleton:
+            embedder: EmbeddingProvider) -> DocumentSkeleton:
     src = db.get(SourceDocument, source_id)
     if src is None:
         raise ValueError(f"source_document not found: {source_id}")
@@ -152,15 +145,7 @@ def extract(db: Session, source_id: UUID, *, llm: LLMProvider, rel_llm: LLMProvi
              for i, a in enumerate(atoms)]
     rel_llm = rel_llm or llm
 
-    if get_settings().ingest_concepts == "map":
-        sk_out = _map_reduce(db, src, llm, atoms, items)
-    else:   # 예전 S1 — 원자문서 앞부분만 보고 한 번에
-        t0 = time.perf_counter()
-        prompt = build_user_prompt(src.filename, src.profile, _outline(db, src), items, lang=src.lang, max_chars=max_chars,
-                                   brief=brief(src.doc_profile))
-        res = llm.structured(SkeletonOut, system=SYSTEM_PROMPT, user=prompt, temperature=0.0)
-        _log_call(db, src, llm, "skeleton", res, t0)
-        sk_out = res.parsed
+    sk_out = _map_reduce(db, src, llm, atoms, items)   # 절마다 원문 전문 + 기존 개념 목록 → 리듀스(예전 S1 한 번 호출은 뺐다)
     vs = verify(sk_out, items)
     ok = check_definitions(vs, atoms, embedder)
 

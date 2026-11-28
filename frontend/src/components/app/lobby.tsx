@@ -6,11 +6,15 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type FormEvent } from "react";
 import { AgentProposals } from "@/components/agent-proposals";
+import { AgentTrace } from "@/components/agent-trace";
 import { AppBar } from "@/components/app/app-bar";
 import { ChatHistory, loadSession } from "@/components/app/chat-history";
 import { LooseDocs } from "@/components/app/loose-docs";
-import { StudyBase } from "@/components/app/study-base";
+import { NotebookTown } from "@/components/app/notebook-town";
+import { NowClass, TimetableDialog } from "@/components/app/timetable";
+import { LightModelNote, useLimitErrorText } from "@/components/app/usage-bar";
 import { TasksPage } from "@/components/tasks/tasks-page";
+import { dDay } from "@/lib/dates";
 import { Icon } from "@/components/icon";
 import { InfoTip } from "@/components/info-tip";
 import { OutsideAnswer } from "@/components/outside-answer";
@@ -22,7 +26,7 @@ import { cn } from "@/lib/cn";
 import { handAsk, notebookTint, readContinue, type ContinuePoint } from "@/lib/notebook-state";
 import { useProcessing } from "@/lib/processing";
 import { useRecorder } from "@/lib/recorder";
-import type { CardBucketsOut, CollectionOut, SourceDocumentOut } from "@/lib/types";
+import type { CardBucketsOut, ClassSlot, CollectionOut, LearningAssist, PlanSuggestion, SourceDocumentOut, Task } from "@/lib/types";
 
 type NotebookStat = { cards: CardBucketsOut | null; docs: number; processing: number };
 
@@ -33,6 +37,9 @@ export function Lobby() {
   const rec = useRecorder();
   const [cols, setCols] = useState<CollectionOut[] | null>(null);
   const [docs, setDocs] = useState<SourceDocumentOut[]>([]);
+  const [slots, setSlots] = useState<ClassSlot[]>([]);
+  const [ttOpen, setTtOpen] = useState(false);
+  const [newNonce, setNewNonce] = useState(0);   // 거리의 빈 땅(+)을 누르면 새 노트북 카드를 연다
   const [stats, setStats] = useState<Record<string, NotebookStat>>({});
   const [due, setDue] = useState<number | null>(null);
   const [cont, setCont] = useState<ContinuePoint | null>(null);
@@ -41,6 +48,7 @@ export function Lobby() {
     api.listCollections().then(setCols, () => setCols([]));
     api.listDocuments().then(setDocs, () => setDocs([]));
     api.dueCards(500).then((c) => setDue(c.length), () => setDue(null));
+    api.timetable().then(setSlots, () => setSlots([]));
   }, []);
   useEffect(() => {
     load();
@@ -58,6 +66,11 @@ export function Lobby() {
       );
     }
   }, [cols]);
+
+  // 처리 중 자료 수가 바뀌면 자료 목록을 다시 — 거리의 굴뚝 연기·노트북 카드의 '처리 중'이 끝나면 꺼지게
+  useEffect(() => {
+    api.listDocuments().then(setDocs, () => undefined);
+  }, [processing]);
 
   const perNotebook = useMemo(() => {
     const out: Record<string, { docs: number; processing: number }> = {};
@@ -82,8 +95,19 @@ export function Lobby() {
       <AppBar />
       <main className="mx-auto max-w-page px-4 pt-5 pb-24 sm:px-6">
         <section data-ui className="overflow-hidden rounded-[14px] border border-line bg-surface">
-          <StudyBase desks={(cols ?? []).map((c) => c.name)} working={processing + (rec.status === "recording" ? 1 : 0)} />
+          <NotebookTown onNew={() => setNewNonce((n) => n + 1)}
+            lots={(cols ?? []).map((c) => {
+              const cards = stats[c.id]?.cards;
+              return {
+                id: c.id, name: c.name, docs: perNotebook[c.id]?.docs ?? 0, processing: perNotebook[c.id]?.processing ?? 0,
+                recording: rec.status !== "idle" && rec.collectionId === c.id,
+                familiar: cards && cards.total ? cards.mature / cards.total : 0, due: cards?.due_now ?? 0,
+              };
+            })} />
         </section>
+
+        {/* 지금(또는 곧) 수업인 노트북 — 시간표 */}
+        <NowClass slots={slots} cols={cols ?? []} onEdit={() => setTtOpen(true)} />
 
         <MainAgent />
 
@@ -99,16 +123,24 @@ export function Lobby() {
           </section>
         </div>
 
+        <ExamStrip />
+
         <div data-ui className="mt-8 mb-3 flex items-center justify-between">
-          <h2 className="text-ui font-semibold text-ink-muted">{t("노트북")}</h2>
+          <h2 className="text-title font-semibold text-ink">{t("내 노트북")}</h2>
+          {!!cols?.length && (
+            <button type="button" onClick={() => setTtOpen(true)} className="flex items-center gap-1.5 rounded-full border border-line px-3 py-1.5 text-meta text-ink hover:bg-sunken">
+              <Icon name="calendar" size={14} /> {t("시간표")}
+            </button>
+          )}
         </div>
-        <div data-ui className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(220px,1fr))]">
+        {/* NotebookLM식 카드 격자 — 새 노트북이 맨 앞, 카드는 노트북 색을 아주 옅게 깐 큰 카드 */}
+        <div data-ui className="grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(232px,1fr))]">
+          <NewNotebook onCreate={create} openSignal={newNonce} />
           {(cols ?? []).map((c) => (
             <NotebookCard key={c.id} col={c} stat={stats[c.id]?.cards ?? null} docs={perNotebook[c.id]?.docs ?? 0}
               processing={perNotebook[c.id]?.processing ?? 0} recording={rec.status !== "idle" && rec.collectionId === c.id}
               onChanged={load} />
           ))}
-          <NewNotebook onCreate={create} />
           {loose > 0 && (
             <button type="button" onClick={() => setLooseOpen(true)}
               className="flex min-h-32 flex-col justify-between rounded-[14px] border border-dashed border-line p-4 text-left text-ink-muted hover:bg-sunken">
@@ -118,6 +150,7 @@ export function Lobby() {
           )}
         </div>
 
+        {ttOpen && cols && <TimetableDialog slots={slots} cols={cols} onChanged={() => api.timetable().then(setSlots, () => undefined)} onClose={() => setTtOpen(false)} />}
         {looseOpen && loose > 0 && (
           <LooseDocs docs={docs.filter((d) => !d.collection_id)} notebooks={cols ?? []} onClose={() => setLooseOpen(false)} onChanged={load} />
         )}
@@ -183,21 +216,21 @@ function NotebookCard({ col, stat, docs, processing, recording, onChanged }: {
     onChanged();
   };
   return (
-    <div className="group relative flex min-h-32 flex-col rounded-[14px] border border-line bg-surface p-4 transition-shadow hover:shadow-[0_2px_12px_rgb(0_0_0/0.06)]">
-      <Link href={`/n/${col.id}`} className="absolute inset-0 rounded-[14px]" aria-label={col.name} />
-      <div className="flex items-center gap-2">
-        <span className="grid size-8 place-items-center rounded-md font-serif text-ui font-semibold text-on-accent" style={{ background: notebookTint(col.name) }}>
+    <div className="group relative flex min-h-48 flex-col rounded-[16px] border border-line p-5 transition-shadow hover:shadow-[0_2px_12px_rgb(0_0_0/0.08)]"
+      style={{ background: `color-mix(in srgb, ${notebookTint(col.name)} 7%, var(--syn-surface))` }}>
+      <Link href={`/n/${col.id}`} className="absolute inset-0 rounded-[16px]" aria-label={col.name} />
+      <div className="flex items-start gap-2">
+        <span className="grid size-10 place-items-center rounded-full font-serif text-heading font-semibold text-on-accent" style={{ background: notebookTint(col.name) }}>
           {col.name.slice(0, 1)}
         </span>
+        <span className="flex-1" />
         {editing ? (
           <form onSubmit={rename} className="relative z-10 min-w-0 flex-1">
             <input value={name} onChange={(e) => setName(e.target.value)} autoFocus aria-label={t("노트북 이름")}
               onBlur={(e) => void rename(e as unknown as FormEvent)} onKeyDown={(e) => e.key === "Escape" && (setName(col.name), setEditing(false))}
               className="w-full rounded-sm border border-line-strong bg-surface px-1.5 py-0.5 text-ui font-semibold outline-none" />
           </form>
-        ) : (
-          <span className="min-w-0 flex-1 truncate text-ui font-semibold">{col.name}</span>
-        )}
+        ) : null}
         {recording && <span className="size-2 animate-pulse rounded-full bg-state-weak" title={t("녹음 중")} />}
         <button type="button" onClick={() => (setMenu((m) => !m), setConfirming(false))} aria-label={t("노트북 메뉴")}
           className="relative z-10 grid size-7 place-items-center rounded-md text-ink-faint opacity-0 group-hover:opacity-100 hover:bg-sunken hover:text-ink focus:opacity-100">
@@ -215,7 +248,8 @@ function NotebookCard({ col, stat, docs, processing, recording, onChanged }: {
           </div>
         )}
       </div>
-      <div className="mt-3 flex flex-wrap gap-x-3 gap-y-1 text-meta text-ink-muted">
+      {!editing && <h3 className="mt-4 line-clamp-2 text-heading font-semibold text-ink">{col.name}</h3>}
+      <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-meta text-ink-muted">
         <span>{t("자료 {n}", { n: docs })}</span>
         {processing > 0 && <span className="text-state-learning">{t("처리 중 {n}", { n: processing })}</span>}
         {stat && stat.due_now > 0 && <span className="text-state-due">{t("복습 {n}", { n: stat.due_now })}</span>}
@@ -235,9 +269,15 @@ function NotebookCard({ col, stat, docs, processing, recording, onChanged }: {
   );
 }
 
-function NewNotebook({ onCreate }: { onCreate: (name: string) => Promise<void> }) {
+function NewNotebook({ onCreate, openSignal = 0 }: { onCreate: (name: string) => Promise<void>; openSignal?: number }) {
   const t = useT();
   const [editing, setEditing] = useState(false);
+  const box = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!openSignal) return;
+    setEditing(true);
+    box.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [openSignal]);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const submit = async (e: FormEvent) => {
@@ -252,14 +292,14 @@ function NewNotebook({ onCreate }: { onCreate: (name: string) => Promise<void> }
   };
   if (!editing)
     return (
-      <button type="button" onClick={() => setEditing(true)}
-        className="flex min-h-32 flex-col items-center justify-center gap-2 rounded-[14px] border border-dashed border-line-strong text-ink-muted hover:bg-sunken hover:text-ink">
-        <Icon name="plus" size={20} />
-        <span className="text-ui">{t("새 노트북")}</span>
+      <button type="button" ref={(el) => { box.current = el; }} onClick={() => setEditing(true)}
+        className="flex min-h-48 flex-col items-center justify-center gap-3 rounded-[16px] border border-line bg-sunken text-ink hover:border-line-strong">
+        <span className="grid size-12 place-items-center rounded-full bg-surface text-accent"><Icon name="plus" size={22} /></span>
+        <span className="text-ui font-semibold">{t("새 노트북 만들기")}</span>
       </button>
     );
   return (
-    <form onSubmit={submit} className="flex min-h-32 flex-col justify-between gap-2 rounded-[14px] border border-line-strong bg-surface p-4">
+    <form ref={(el) => { box.current = el; }} onSubmit={submit} className="flex min-h-48 flex-col justify-between gap-2 rounded-[14px] border border-line-strong bg-surface p-4">
       <input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder={t("과목 이름")} maxLength={80}
         onKeyDown={(e) => e.key === "Escape" && setEditing(false)}
         className="w-full border-b border-line bg-transparent py-1 text-ui outline-none focus:border-accent" />
@@ -278,6 +318,7 @@ function runReducer(run: LiveRun, e: StreamEvent | "reset"): LiveRun {
 // 메인 도우미 — 노트북 밖 일(일정·공지 정리, 전체 자료 질문). 일정은 할 일 '제안'으로(사용자가 추가를 누른다)
 function MainAgent() {
   const t = useT();
+  const limitText = useLimitErrorText();
   const router = useRouter();
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState(false);
@@ -294,22 +335,48 @@ function MainAgent() {
     dispatch({ event: "done", data: last.response as unknown as Record<string, unknown> });
   };
   const [error, setError] = useState<string | null>(null);
+  const [retry, setRetry] = useState<string | null>(null); // 다시 보내면 달라질 수 있는 실패만(동의·한도는 숨김)
+  const [stopping, setStopping] = useState(false);
   const abort = useRef<AbortController | null>(null);
   useEffect(() => () => abort.current?.abort(), []);
-  const ask = async (e: FormEvent) => {
-    e.preventDefault();
-    const question = q.trim();
+  const lastAsked = useRef("");
+  const send = async (text: string) => {
+    const question = text.trim();
     if (!question || busy) return;
+    lastAsked.current = question;
     dispatch("reset");
     setError(null);
+    setRetry(null);
     setBusy(true);
     abort.current = new AbortController();
     try {
       await api.assistantStream(question, (ev) => dispatch(ev), abort.current.signal, null, null, true);
     } catch (e) {
-      setError(isConsentRequired(e) ? t("AI 처리 동의가 필요합니다") : t("도우미에 닿지 못했어요."));
+      if (!abort.current?.signal.aborted) {
+        const known = isConsentRequired(e) ? t("AI 처리 동의가 필요합니다") : limitText(e);
+        setError(known ?? t("도우미에 닿지 못했어요."));
+        if (!known) setRetry(question);
+      }
     } finally {
       setBusy(false);
+      setStopping(false);
+    }
+  };
+  const ask = (e: FormEvent) => {
+    e.preventDefault();
+    void send(q);
+  };
+  // 중지 — 첫 누름은 서버에 중단 요청(찾은 근거로 정리), 두 번째·시작 전이면 연결을 끊는다(옛 질문칸과 같음)
+  const stop = async () => {
+    if (stopping || !run.runId) {
+      abort.current?.abort();
+      return;
+    }
+    setStopping(true);
+    try {
+      await api.cancelAssistantRun(run.runId);
+    } catch {
+      abort.current?.abort();
     }
   };
   const shown = run.final ?? (run.claims.length || run.supplement.length ? partialResponse(run, "done") : null);
@@ -336,21 +403,32 @@ function MainAgent() {
         <InfoTip label={t("메인 도우미")}>
           <p>{t("수업 정보(녹음에서 뽑은 과제·시험·공지·교수님 팁)·일정·복습·퀴즈 기록을 봅니다. 강의계획서·공지를 붙여 넣으면 할 일로 제안합니다. 개념 질문은 그 노트북으로 넘깁니다.")}</p>
         </InfoTip>
-        <button type="submit" disabled={!q.trim() || busy} aria-label={t("보내기")}
-          className="grid size-8 place-items-center rounded-md bg-accent text-on-accent disabled:opacity-40">
-          <Icon name="arrow-up" size={16} />
-        </button>
+        {busy ? (
+          <button type="button" onClick={() => void stop()} aria-label={t("중단")} title={t("중단")}
+            className="grid size-8 place-items-center rounded-md border border-line bg-surface text-ink">
+            <Icon name="stop" size={16} />
+          </button>
+        ) : (
+          <button type="submit" disabled={!q.trim()} aria-label={t("보내기")}
+            className="grid size-8 place-items-center rounded-md bg-accent text-on-accent disabled:opacity-40">
+            <Icon name="arrow-up" size={16} />
+          </button>
+        )}
       </form>
       {(busy || shown || error || run.proposals.length > 0) && (
         <div className="mt-2 rounded-[14px] border border-line bg-surface p-4">
-          {busy && active && <p className="hint">{t(active.active)}</p>}
-          {error && (
+          {busy && active && <p role="status" className="hint">{t(active.active)}</p>}
+          {(error || (!busy && run.error && !run.final)) && (
             <p className="error-text">
-              {error}
+              {error ?? t("도우미에 닿지 못했어요.")}
               {error === t("AI 처리 동의가 필요합니다") && <Link href="/consent" className="ml-2 underline">{t("동의 화면")}</Link>}
+              {(retry || (!error && run.error)) && (
+                <button type="button" onClick={() => void send(retry ?? lastAsked.current)} aria-label={t("다시 시도")} title={t("다시 시도")} className="btn-ghost ml-2"><Icon name="repeat" size={14} /></button>
+              )}
             </p>
           )}
           {shown?.grounded && <QAAnswer result={shown} />}
+          <LightModelNote result={shown} />
           {shown && <OutsideAnswer supplement={shown.supplement ?? []} webSources={shown.web_sources ?? []} />}
           {shown && !shown.grounded && !shown.supplement?.length && !busy && shown.answer && <p className="hint">{shown.answer}</p>}
           {run.final?.notebook_suggestion && (
@@ -363,6 +441,77 @@ function MainAgent() {
             </button>
           )}
           <AgentProposals items={run.final?.proposals ?? run.proposals} compact />
+          {!busy && run.final && <AgentTrace result={run.final} runLink />}
+        </div>
+      )}
+    </section>
+  );
+}
+
+// 시험 띠(11-28, 최종 개선 P0-2) — 다가오는 시험마다 D-day · 익숙함(측정: 범위 카드 상태) · 오늘 할 공부(승인한 계획의 오늘 할 일).
+// 계획이 없으면 '계획' — 코드가 날짜별로 짜서 제안으로 내고, 승인해야 할 일이 된다. 시험 범위 자료가 걸린 시험만 보인다.
+function ExamStrip() {
+  const t = useT();
+  const [data, setData] = useState<LearningAssist | null>(null);
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [proposal, setProposal] = useState<PlanSuggestion | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(() => {
+    api.learningAssist(60).then(setData, () => setData(null));
+    api.tasks().then(setTasks, () => setTasks([]));
+  }, []);
+  useEffect(load, [load]);
+  const exams = (data?.milestones ?? []).filter((m) => m.kind === "exam");
+  if (!data || exams.length === 0) return null;
+  const plan = async (id: string) => {
+    setBusy(id);
+    setError(null);
+    try {
+      setProposal(await api.examPlan(id));
+    } catch {
+      setError(t("계획을 만들지 못했어요."));
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <section data-ui className="mt-4 rounded-[14px] border border-line bg-surface p-4">
+      <ul className="grid gap-3">
+        {exams.map((m) => {
+          const mine = tasks.filter((x) => x.milestone_id === m.milestone_id);
+          const today = mine.filter((x) => x.status !== "done" && x.due_date && x.due_date <= data.today);
+          return (
+            <li key={m.milestone_id} className="flex flex-wrap items-center gap-x-4 gap-y-1">
+              <span className={cn("min-w-14 text-ui font-semibold tabular-nums", m.days_left <= 3 ? "text-state-weak" : "text-ink")}>{dDay(m.date, data.today)}</span>
+              <span className="min-w-0 flex-1 truncate text-ui">{m.title}</span>
+              <span className="flex items-center gap-2 text-meta text-ink-muted tabular-nums" title={t("익숙함 / 범위 카드")}>
+                <span className="h-1.5 w-20 overflow-hidden rounded-full bg-sunken" aria-hidden>
+                  <span className="block h-full rounded-full bg-state-mastered" style={{ width: `${m.total ? (m.mature / m.total) * 100 : 0}%` }} />
+                </span>
+                {m.mature}/{m.total}
+              </span>
+              {mine.length === 0 ? (
+                <button type="button" disabled={busy === m.milestone_id} onClick={() => void plan(m.milestone_id)}
+                  className="rounded-md border border-line px-3 py-1 text-meta hover:bg-sunken disabled:opacity-50">
+                  {busy === m.milestone_id ? t("짜는 중…") : t("학습 계획")}
+                </button>
+              ) : (
+                <a href="#schedule" className="w-full truncate pl-[4.5rem] text-meta text-ink-muted no-underline hover:text-ink">
+                  {today.length ? t("오늘: {title}", { title: today[0].title }) : t("오늘 할 공부 없음")}
+                </a>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {error && <p className="error-text mt-2">{error}</p>}
+      {proposal && (
+        <div className="mt-3">
+          <AgentProposals items={[proposal]} onDecided={() => {
+            setProposal(null);
+            load();
+          }} />
         </div>
       )}
     </section>

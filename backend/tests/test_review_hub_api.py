@@ -23,7 +23,7 @@ def _login(client, db) -> tuple[dict, User]:
 
 
 def _library(db, me: User):
-    """문서 둘(운영체제는 묶음 안) · 개념 둘 · 카드 셋. 프로세스 카드는 어제·오늘 복습(한 번 틀림), 페이징은 새 카드."""
+    """문서 둘(운영체제는 묶음 안) · 개념 둘 · 카드 셋(카드는 묻는 개념을 entity_id로 — 인덱스 카드는 개념 없음). 프로세스 카드는 어제·오늘 복습(한 번 틀림), 페이징은 새 카드."""
     now = datetime.now(UTC)
     col = Collection(user_id=me.id, name="OS", position=1)
     db.add(col)
@@ -40,9 +40,9 @@ def _library(db, me: User):
     db.add_all([a1, a2, a3, proc, paging])
     db.flush()
     db.add_all([Mention(atomic_id=a1.id, entity_id=proc.id), Mention(atomic_id=a2.id, entity_id=paging.id)])
-    c1 = Card(user_id=me.id, atomic_id=a1.id, card_type="recall", question="q1", answer="a", source_ids=[a1.id],
+    c1 = Card(user_id=me.id, atomic_id=a1.id, entity_id=proc.id, card_type="recall", question="q1", answer="a", source_ids=[a1.id],
               due=now - timedelta(hours=1), stability=2.0, difficulty=5.0, state="review", last_review=now - timedelta(days=1))
-    c2 = Card(user_id=me.id, atomic_id=a2.id, card_type="recall", question="q2", answer="a", source_ids=[a2.id],
+    c2 = Card(user_id=me.id, atomic_id=a2.id, entity_id=paging.id, card_type="recall", question="q2", answer="a", source_ids=[a2.id],
               due=now + timedelta(days=3))
     c3 = Card(user_id=me.id, atomic_id=a3.id, card_type="recall", question="q3", answer="a", source_ids=[a3.id],
               due=now + timedelta(days=30))
@@ -95,3 +95,23 @@ def test_scoped_sessions_and_privacy(db, client):
     assert ids({"entity_ids": [str(proc.id)]}, other) == []
     s = client.get(f"/cards/stats/reviews?collection={col.id}", headers=other).json()
     assert s["total_reviews"] == 0 and s["cards"]["total"] == 0 and s["missed"] == []
+
+
+def test_card_feedback_and_quality_measures(db, client):
+    """카드 👍/👎 — 마지막 판단만 남고, 문서별 측정값(👍/👎·👎 이유·첫 시도 정답률)으로 모인다."""
+    h, me = _login(client, db)
+    _, _, _, _, _, (c1, c2, _) = _library(db, me)
+    other_h, _ = _login(client, db)
+    assert client.post(f"/cards/{c1.id}/feedback", json={"vote": "up"}, headers=other_h).status_code == 404   # 남의 카드
+    assert client.post(f"/cards/{c1.id}/feedback", json={"vote": "up"}, headers=h).status_code == 204
+    assert client.post(f"/cards/{c2.id}/feedback", json={"vote": "down", "reason": "ambiguous"}, headers=h).status_code == 204
+    assert client.post(f"/cards/{c2.id}/feedback", json={"vote": "down", "reason": "nonsense"}, headers=h).status_code == 422
+    docs = {d["filename"]: d for d in client.get("/cards/stats/reviews?tz=UTC", headers=h).json()["documents"]}
+    os_doc = docs["os.pdf"]
+    assert (os_doc["thumbs_up"], os_doc["thumbs_down"], os_doc["down_reasons"]) == (1, 1, {"ambiguous": 1})
+    assert (os_doc["first_tries"], os_doc["first_correct"]) == (1, 0)   # c1은 처음에 '다시'(1)를 눌렀다 — 다시 푼 3은 세지 않는다
+    due = {c["id"]: c for c in client.get("/cards/due", headers=h).json()}
+    assert due[str(c1.id)]["feedback"] == "up"
+    client.post(f"/cards/{c2.id}/feedback", json={"vote": None}, headers=h)   # 지우기
+    db.expire_all()
+    assert db.get(type(c2), c2.id).feedback is None and db.get(type(c2), c2.id).feedback_reason is None

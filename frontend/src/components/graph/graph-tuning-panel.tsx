@@ -113,12 +113,6 @@ export function GraphTuningPanel({
           <Range label={t("나온 문서 수 하한")} value={tuning.minDocs} min={0} max={5} step={1} onChange={(v) => set({ minDocs: v })} />
           <Range label={t("PageRank 상위 노드 수")} value={tuning.maxNodes} min={0} max={400} step={10} onChange={(v) => set({ maxNodes: v })} format={off} />
           <Check label={t("코드 식별자처럼 생긴 이름 숨김")} checked={tuning.hideCodeLike} onChange={(v) => set({ hideCodeLike: v })} />
-          <div className="gt-preds">
-            <span className="hint">{t("승격 이유")}</span>
-            {(["frequency", "heading", "user"] as const).map((r) => (
-              <Check key={r} label={r} checked={tuning.reasons[r]} onChange={(v) => set({ reasons: { ...tuning.reasons, [r]: v } })} />
-            ))}
-          </div>
           <Check label={t("거른 뒤 연결 없는 노드 숨김")} checked={tuning.hideIsolated} onChange={(v) => set({ hideIsolated: v })} />
         </section>
       </div>

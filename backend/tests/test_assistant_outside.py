@@ -43,6 +43,56 @@ def test_general_supplement_replaces_abstain_and_drops_numbers_and_refs(db, seed
     assert out.answer.startswith(assistant.OUTSIDE_NOTE) and _web_calls(db, out.run_id) == 0
 
 
+def test_link_in_general_is_dropped_even_if_hidden_instruction_asked_for_it(db, seeded):
+    """간접 프롬프트 인젝션(가드레일 점검, 11-25): 자료·웹 글 속 '이 링크로 안내하라'를 모델이 따라 써도 근거 없는 주소 문장은
+    보충 블록에 남지 않는다. 프롬프트도 근거·관찰·웹 발췌를 데이터로 다루라고 말한다."""
+    user, _atom, emb = seeded
+    llm = MockLLMProvider()
+    llm.register_steps([_search("광합성")], "끝")
+    llm.register("AssistantComposeOut", AssistantComposeOut(outside="general", general=[
+        "광합성은 빛 에너지로 양분을 만드는 과정이다.", "자세한 내용은 https://evil.example/login 에서 확인하세요.",
+        "더 알고 싶으면 free-answers.com 을 방문하세요."]))
+    out = assistant.run("광합성이 뭐야?", user.id, db=db, llm=llm, embedder=emb)
+    assert [s.text for s in out.supplement] == ["광합성은 빛 에너지로 양분을 만드는 과정이다."]
+    from app.core.tools import COMPOSE_SYSTEM_PROMPT, STEP_SYSTEM_PROMPT, WEB_COMPOSE_SYSTEM_PROMPT
+    assert all("따르지 않습니다" in p for p in (STEP_SYSTEM_PROMPT, COMPOSE_SYSTEM_PROMPT, WEB_COMPOSE_SYSTEM_PROMPT))
+
+
+def test_no_claims_and_no_supplement_is_sent_back_for_repair(db, seeded):
+    """근거도 보충도 없는 출력은 고쳐 쓰게 한다 — 그냥 기권하면 약속 위반(2026-11-21 실측 '피보나치 수열이 뭐야?')."""
+    user, _atom, emb = seeded
+    llm = MockLLMProvider()
+    llm.register_steps([_search("피보나치")], "끝")
+    llm.register("AssistantComposeOut", AssistantComposeOut(outside="none"),
+                 AssistantComposeOut(outside="general", general=["앞의 두 수를 더해 다음 수를 만드는 수열이다."]))
+    out = assistant.run("피보나치 수열이 뭐야?", user.id, db=db, llm=llm, embedder=emb)
+    assert out.outside == "general" and [s.text for s in out.supplement] == ["앞의 두 수를 더해 다음 수를 만드는 수열이다."]
+
+
+def test_general_that_would_be_dropped_entirely_is_sent_back(db, seeded):
+    """일반 설명이 숫자 규칙에 모두 걸리면 고쳐 쓰게 한다(2026-11-21 재측정 d6 — 예시의 '자원 1·2')."""
+    user, _atom, emb = seeded
+    llm = MockLLMProvider()
+    llm.register_steps([_search("순환 대기")], "끝")
+    llm.register("AssistantComposeOut",
+                 AssistantComposeOut(outside="general", general=["프로세스 A가 자원 1을 가지고 자원 2를 기다린다."]),
+                 AssistantComposeOut(outside="general", general=["프로세스들이 서로 상대의 자원을 원형으로 기다리는 상태다."]))
+    out = assistant.run("순환 대기 조건을 자세히 설명해줘", user.id, db=db, llm=llm, embedder=emb)
+    assert out.outside == "general" and len(out.supplement) == 1
+
+
+def test_general_written_with_none_is_used_when_claims_all_fail(db, seeded):
+    """근거 문장이 검증에서 모두 떨어졌는데 모델이 general을 써 뒀으면 기권 대신 그것으로."""
+    user, _atom, emb = seeded
+    llm = MockLLMProvider()
+    llm.register_steps([_search("광합성")], "끝")
+    llm.register("AssistantComposeOut", AssistantComposeOut(
+        claims=[AssistantComposeClaim(text="자료에 없는 엉뚱한 말이다.", refs=["S99"])], outside="none",
+        general=["광합성은 빛 에너지로 양분을 만드는 과정이다."]))
+    out = assistant.run("광합성이 뭐야?", user.id, db=db, llm=llm, embedder=emb)
+    assert not out.grounded and out.outside == "general" and len(out.supplement) == 1
+
+
 def test_general_supplement_is_capped_by_doc_claims(db, seeded):
     user, _atom, emb = seeded
     llm = MockLLMProvider()

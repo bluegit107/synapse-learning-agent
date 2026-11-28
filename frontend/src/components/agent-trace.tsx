@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { tk, useT } from "@/i18n";
 import type { AssistantResponse } from "@/lib/types";
 
@@ -29,7 +30,8 @@ const STOP_LABEL: Record<string, string> = {
   budget: tk("호출 수 상한에 닿아 수집을 멈추고 모은 근거로 정리했습니다"),
 };
 
-export function AgentTrace({ result }: { result: AssistantResponse }) {
+// runLink: 답 아래에서 실행 기록 상세(/runs)로 — 로비·노트북 채팅(옛 질문칸은 자기 링크를 따로 둔다)
+export function AgentTrace({ result, runLink }: { result: AssistantResponse; runLink?: boolean }) {
   const t = useT();
   if (!result.trace.length) return null;
   const failed = result.trace.filter((s) => !s.ok).length;
@@ -63,6 +65,7 @@ export function AgentTrace({ result }: { result: AssistantResponse }) {
         ))}
       </ol>
       {STOP_LABEL[result.stop_reason] && <p className="hint">{t(STOP_LABEL[result.stop_reason])}</p>}
+      {runLink && result.run_id && <Link className="ask-run-link" href={`/runs?run=${result.run_id}`}>{t("실행 기록 열기")}</Link>}
     </details>
   );
 }

@@ -1,23 +1,21 @@
-"""인제스천 런타임 에이전트 — 구조 우선 + 승격 게이트(2단계 위에 얹음).
+"""인제스천 런타임 에이전트 — 구조 우선 + 개념 지도 + 지도 기준 카드.
 
 계약(5.2): 원문을 호출자에게 반환하지 않는다. 요약 통계만 돌려준다.
 
-단계(문서 상태 status=indexing일 때 stage로 세분화 — UI 진행 표시 "구조 확인됨 → 핵심 개념 추출 중 → 관계·카드 생성 중"):
+단계(문서 상태 status=indexing일 때 stage로 세분화 — UI "구조 확인됨 → 원문 나누는 중 → 개념 지도·카드 만드는 중"):
   1) prepare_document — 구조 파싱(LLM 없음, 수 초): 파싱 → 스캔본 밀도 검사 → 언어감지 → 목차(document_sections)
      → 청킹 → 과금 전 비용 추정. 확인이 필요하면 awaiting_confirmation에서 멈춘다(사용자가 계속/취소).
   2) run_document —
-     a. 핵심 개념 추출 중(stage=concepts): 청크별 원자 분해(LLM) + 원자문서당 임베딩 1회. **청크가 끝나는 대로**
-        짧은 트랜잭션으로 원자문서를 기록한다 — 검색(QA)에는 바로 나타나고, 재시작하면 끝난 청크는 건너뛴다.
-     b. 후보 집계·승격 게이트(LLM 없음): 통계 키프레이즈 + 분해 단계 tag_candidates → 표기 정규화 → 사용자 코퍼스
-        전체의 원자문서 빈도 → DF ≥ 임계치 OR 제목·목차 OR 수동 지정만 entities로 승격. 승격 안 된 후보는
-        concept_candidates에만 남는다(병합 제안 대상 아님, P8).
-     c. 관계·카드 생성 중(stage=relations): 승격 개념 쌍 배치 관계 판정(LLM) + PART_OF 방향 검증 + 승격 개념의
-        기준 원자문서에만 카드. 배치·카드가 끝나는 대로 기록하고 그래프 지표를 주기적으로 다시 계산한다(점진 표시).
-LLM/임베딩 프로바이더는 주입 가능하다 — 테스트는 MockLLMProvider로 네트워크 없이 전체를 돈다.
+     a. 원문 나누기(stage=concepts): 쪽 비전 전사 → 문서 프로필 → 원자문서(원문 구간) + 임베딩. **청크가 끝나는 대로**
+        짧은 트랜잭션으로 기록한다 — 검색(QA)에는 바로 나타나고, 재시작하면 끝난 청크는 건너뛴다.
+     b. 후보 집계(LLM 없음): 통계 키프레이즈 + 분해 태그 → 표기 정규화 → concept_candidates(개념 검수의 '추가할 개념' 제안용).
+        노드를 만들지 않는다 — 노드·간선은 개념 지도만 만든다(2026-11-16, 구형 승격 게이트 제거).
+     c. 개념 지도·카드(stage=relations): 자료 유형에 맞는 학습 구조(개념 골격 또는 언어 표현) → 노드·간선 반영 →
+        지도의 개념마다 근거 원자문서에 카드(core 2개·support 1개). 지도를 끝내 못 만들면 문서는 실패로 남고
+        다시 처리하면 끝난 원자문서는 건너뛴다.
+LLM/임베딩 프로바이더는 주입 가능하다 — 테스트는 mock으로 네트워크 없이 전체를 돈다.
 
 엔티티 병합(merge_suggestions) 동일성 최종 판정은 여기서 하지 않는다 — 후보 생성(임베딩 유사도)까지만.
-표기만 다른 이름("memory leaks"/"memory leak")은 승격 전에 정규화 키로 한 개념이 된다 — 의미 판단이 아니라
-추출 전처리다.
 """
 from __future__ import annotations
 
@@ -34,7 +32,7 @@ from uuid import UUID
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from app.agents import metrics, qa
+from app.agents import cards, metrics
 from app.agents._shared import (
     default_embedding_provider,
     default_llm_provider,
@@ -43,16 +41,18 @@ from app.agents._shared import (
     lock_user,
     observed_embedding_provider,
 )
+from app.agents.usage import UsageLimitError
 from app.config import get_settings
+from app.core import concept_cards
 from app.core import cost as cost_core
 from app.core.anchoring import chunk_anchors, exact_span_anchor, heading_pages, refine_to_page
 from app.core.backmatter import strip_back_matter
+from app.core.candidates import AtomInput, collect_candidates
 from app.core.chunking import Chunk, split_markdown
 from app.core.concept_map import estimate_tokens as concept_map_tokens
-from app.core.decompose import SYSTEM_PROMPT as DECOMPOSE_SYSTEM_PROMPT
-from app.core.decompose import build_user_prompt as decompose_build_user_prompt
 from app.core.doc_profile import SYSTEM_PROMPT as PROFILE_SYSTEM_PROMPT
-from app.core.doc_profile import DocumentProfileOut, brief, profile_problem
+from app.core.doc_profile import DocumentProfileOut, profile_problem
+from app.core.doc_profile import brief as doc_brief
 from app.core.doc_profile import build_user_prompt as profile_build_user_prompt
 from app.core.doc_profile import clean as clean_profile
 from app.core.lang import detect_language
@@ -65,41 +65,16 @@ from app.core.llm import (
     StructuredOutputError,
 )
 from app.core.mock_llm import HeuristicMockLLMProvider
-from app.core.normalize import ngram_keys, tokens
+from app.core.normalize import tokens
 from app.core.outline import restore_structure
 from app.core.page_diagnosis import summarize as summarize_pages
 from app.core.page_render import render_pages
 from app.core.parsing import parse_source_detailed
 from app.core.profiles import classify as classify_profile
-from app.core.promotion import (
-    DEFAULT_PROMOTION_THRESHOLD,
-    MAX_TERM_WORDS,
-    AtomInput,
-    Candidate,
-    Promoted,
-    card_targets,
-    collect_candidates,
-    effective_threshold,
-    gate_outcome,
-    outcome_curve,
-    promote,
-    title_key_sets,
-)
 from app.core.providers import EmbeddingProvider
-from app.core.relations import (
-    Batch,
-    ConceptOccurrence,
-    Placement,
-    check_part_of,
-    cooccurring_pairs,
-    make_batches,
-    orient,
-)
 from app.core.resolve import EntityVector, cosine_similarity, find_merge_candidates
 from app.core.spans import split_spans
 from app.core.structure import Section, assign_section, build_sections, text_density
-from app.core.triples import SYSTEM_PROMPT as RELATE_SYSTEM_PROMPT
-from app.core.triples import build_user_prompt as relate_build_user_prompt
 from app.core.vision import SYSTEM_PROMPT as VISION_SYSTEM_PROMPT
 from app.core.vision import PageTranscriptOut, transcript_problem
 from app.core.vision import build_user_prompt as vision_build_user_prompt
@@ -110,18 +85,18 @@ from app.models import (
     AtomicDocumentTag,
     Card,
     ConceptCandidate,
+    ConceptExplanation,
     DocumentPage,
     DocumentSection,
     DocumentSkeleton,
     Entity,
     LLMCall,
-    Mention,
     MergeSuggestion,
-    Relation,
     SourceDocument,
     Tag,
+    UserSettings,
 )
-from app.schemas import AtomicDecomposeOut, IngestionSummary, RelationBatchOut
+from app.schemas import IngestionSummary
 
 log = logging.getLogger(__name__)
 
@@ -134,7 +109,6 @@ DUPLICATE_ATOM_SIMILARITY = 0.97
 # 청크 i의 j번째 원자문서 순서 = i * ORDER_STRIDE + j. 청크가 끝나는 순서와 무관하게 문서 순서가 유지된다.
 ORDER_STRIDE = 1000
 # 비용 상한 맞추기에서 시도할 임계치 범위(기본 임계치부터)
-THRESHOLD_SPAN = 25
 # 관계·카드 단계에서 그래프 지표를 다시 계산하는 최소 간격(초) — 점진 표시용
 METRICS_REFRESH_SEC = 20.0
 
@@ -240,18 +214,14 @@ def prepare_document(source_id: UUID, *, db: Session | None = None, force_contin
         if source.profile_source != "user":          # 사용자가 고른 유형은 덮어쓰지 않는다
             prof = classify_profile(body_text)
             source.profile, source.profile_confidence, source.profile_source = prof.profile, prof.confidence, "auto"
-            source.profile_signals = {**prof.signals, "secondary": prof.secondary}
+            source.profile_signals = {**prof.signals, "secondary": prof.secondary, "variant": prof.variant}
 
         density = text_density(parsed.page_letters) if parsed.page_letters is not None else None
         warning = "scanned_suspect" if density is not None and density.looks_scanned else None
-        threshold = source.promotion_threshold or settings.promotion_threshold
-        estimate = _estimate(db, source.user_id, body_text, sections, chunks, threshold, settings)
+        estimate = _estimate(db, body_text, chunks, settings)
         _add_vision_estimate(estimate, pages, settings)
         _adjust_v2_estimate(estimate, settings, len(body_text))
         source.estimate = estimate
-        # 저장하는 임계치는 설정값 또는 상한 때문에 올린 값뿐이다. 작은 코퍼스 보정(effective_threshold)은 게이트 시점에
-        # 그때의 코퍼스 크기로 다시 계산한다 — 보정값을 저장하면 그 문서에 영구히 고정된다(1차 재실측 버그).
-        source.promotion_threshold = estimate["raised_to"] or threshold
         source.warning = warning or (None if estimate["fits_cap"] else "over_cap")
         source.stage = "structure"
         source.progress = {
@@ -296,7 +266,7 @@ def _history(db: Session) -> tuple[dict[str, tuple[float, float]], float | None]
     """llm_calls의 과거 처리 실측 평균(비용 추정) + 섹션당 원자문서 수. 기록이 없으면 기본값."""
     rows = db.execute(
         select(LLMCall.purpose, func.avg(LLMCall.prompt_tokens), func.avg(LLMCall.completion_tokens), func.count())
-        .where(LLMCall.ok.is_(True), LLMCall.purpose.in_(("decompose", "relate", "generate_card")),
+        .where(LLMCall.ok.is_(True), LLMCall.purpose.in_(("concept_cards", "concept_explain")),
                LLMCall.prompt_tokens.is_not(None))
         .group_by(LLMCall.purpose)
     ).all()
@@ -329,27 +299,17 @@ def _pseudo_atoms(text: str) -> list[AtomInput]:
     return out
 
 
-def _estimate(
-    db: Session, user_id: UUID, text: str, sections: list[Section], chunks: list[Chunk], threshold: int, settings,
-) -> dict:
+def _estimate(db: Session, text: str, chunks: list[Chunk], settings) -> dict:
     """과금 전 추정. 원자문서는 아직 없으므로 본문을 원자문서 크기(cost_core.CHARS_PER_ATOM)로 잘라 대용으로 쓴다.
 
     2026-10-07 수정: 이전에는 "섹션 수 × 섹션당 원자문서"로 셌다 — 목차·제목이 없는 조밀한 문서는 섹션이 1개라
     원자문서를 2개로 추정했고(실제 148~422개) 비용이 3.8배 낮게 나왔다. 글자 수 기반이면 제목 유무와 무관하다.
     """
-    pseudo = _pseudo_atoms(text)
-    est_atoms = max(1, len(pseudo))
-    existing_atoms = db.scalar(select(func.count()).select_from(AtomicDocument).where(AtomicDocument.user_id == user_id)) or 0
-    threshold = effective_threshold(threshold, existing_atoms + est_atoms)
-    cands = collect_candidates(pseudo, [s.title for s in sections if s.title])
-    curve = outcome_curve(cands, range(threshold, threshold + THRESHOLD_SPAN), len(pseudo), title_key_sets(pseudo))
+    est_atoms = max(1, len(_pseudo_atoms(text)))
     history, _ = _history(db)
     unit = cost_core.unit_costs(settings.llm_model_bulk, settings.embedding_model, history, settings.llm_prices())
-    plan = cost_core.fit_to_cap(len(chunks), est_atoms, curve, unit, threshold, settings.ingest_cost_cap_usd)
-    return {
-        **plan.as_dict(), "cap_usd": settings.ingest_cost_cap_usd, "basis": "history" if history else "default",
-        "raised_to": plan.threshold if plan.raised_from is not None else None,
-    }
+    plan = cost_core.plan(len(chunks), est_atoms, unit, settings.ingest_cost_cap_usd)
+    return {**plan.as_dict(), "cap_usd": settings.ingest_cost_cap_usd, "basis": "history" if history else "default"}
 
 
 def _add_vision_estimate(estimate: dict, pages: dict | None, settings) -> None:
@@ -367,14 +327,11 @@ def _add_vision_estimate(estimate: dict, pages: dict | None, settings) -> None:
 def _adjust_v2_estimate(estimate: dict, settings, body_chars: int = 0) -> None:
     """문서 처리 v2 단계의 비용: 원문 구간 원자문서면 분해 호출이 없고(0원), 문서 프로필은 judge 1회."""
     bd = dict(estimate.get("breakdown", {}))
-    if settings.ingest_atomize == "spans" and bd.get("decompose"):
-        estimate["usd"] = round(estimate["usd"] - bd["decompose"], 4)
-        bd["decompose"] = 0.0
     judge = (settings.llm_model_judge, settings.llm_prices())
     if settings.ingest_doc_profile:
         bd["profile"] = round(cost_core.call_cost(cost_core.DEFAULT_TOKENS["doc_profile"], *judge), 4)
         estimate["usd"] = round(estimate["usd"] + bd["profile"], 4)
-    if settings.skeleton_stage and settings.ingest_concepts == "map" and body_chars:
+    if settings.skeleton_stage and body_chars:
         # 개념 지도 맵-리듀스 + 관계 1회(judge) — 원문 전문을 한 번 읽는다(core/concept_map.estimate_tokens)
         tokens = concept_map_tokens(body_chars)
         bd["concepts"] = round(cost_core.call_cost(tokens, *judge)
@@ -439,26 +396,28 @@ def run_document(
         _set_stage(db, source_id, "concepts")
         _vision_stage(db, source_id, user_id, vision_llm, sink)
         _profile_stage(db, source_id, user_id, judge_llm, sink)
-        _decompose_all(db, source_id, user_id, llm, observed, sink, concurrency)
+        _atomize_all(db, source_id, observed, sink, concurrency)
         atoms = _load_atoms(db, source_id)
-        promoted, new_entities, merges = _gate(db, source_id, user_id, atoms, observed, sink)
-        if promoted is None:  # 상한 초과 — 재확인 대기
-            return _summary(db, source_id, len(atoms), 0, 0, failed=False)
+        _collect_candidates(db, source_id, user_id, atoms)
 
         _set_stage(db, source_id, "relations")
-        use_skeleton = _skeleton_enabled(settings, judge_llm)
-        _relations_and_cards(db, source_id, user_id, atoms, promoted, llm, embedder, sink, concurrency,
-                             relations=not use_skeleton)
-        if use_skeleton and not _structure_stage(db, source_id, judge_llm, embedder):
-            # 골격 단계 실패 — 예전 방식(공출현 관계 판정)으로 관계를 만든다. 카드는 이미 끝나 건너뛴다
-            _relations_and_cards(db, source_id, user_id, atoms, promoted, llm, embedder, sink, concurrency)
+        new_entities = merges = 0
+        if _skeleton_enabled(settings, judge_llm):
+            new_entities, merges = _map_stage(db, source_id, judge_llm, embedder)
 
         _refresh_metrics(db, user_id)
         source = db.get(SourceDocument, source_id)
         db.refresh(source)
         _check_cancel(source)   # 골격·표현 단계(수 분) 동안 취소됐으면 'ready'로 덮어쓰지 않는다(코드 리뷰 2026-10-12)
         source.status, source.stage = "ready", "done"
+        _flush_calls(db, sink)
         db.commit()
+        # 카드는 'ready' 뒤에(DECISIONS 0054) — 실패해도 문서는 ready로 남는다(카드 없는 개념은 지도에 그대로)
+        try:
+            _enrich_stage(db, source_id, user_id, llm, embedder, sink, concurrency)
+        except Exception:
+            log.exception("card stage failed for source %s", source_id)
+            db.rollback()
         return _summary(db, source_id, len(atoms), new_entities, merges)
     except Cancelled:
         db.rollback()
@@ -655,28 +614,26 @@ def _profile_stage(db: Session, source_id: UUID, user_id: UUID, llm: LLMProvider
     db.commit()
 
 
-# --- a. 원자 분해 (청크가 끝나는 대로 기록) -------------------------------------------------------
+# --- a. 원자문서 (원문 구간 그대로, 청크가 끝나는 대로 기록) ---------------------------------------------
 
-def _decompose_all(
-    db: Session, source_id: UUID, user_id: UUID, llm: LLMProvider, embedder: EmbeddingProvider,
-    sink: _CallSink, concurrency: int,
-) -> None:
+def _atomize_all(db: Session, source_id: UUID, embedder: EmbeddingProvider, sink: _CallSink, concurrency: int) -> None:
+    """청크 → 원문 구간 원자문서(LLM 없음) + 임베딩. 예전의 청크마다 LLM 분해(v1 방식)는 2026-11-16에 뺐다 —
+    개념은 개념 지도가 원문 전문을 읽고 뽑으므로 분해 단계 LLM이 필요 없고, 원문 그대로라 쪽 범위도 정확하다."""
     source = db.get(SourceDocument, source_id)
     parsed = parse_source_detailed(Path(source.storage_path).read_bytes(), source.file_type, _page_texts(db, source_id))
     # prepare_document와 같은 규칙 — 청크 순서가 같아야 한다
     chunks = split_markdown(restore_structure(strip_back_matter(parsed.text)[0])[0])
     anchors = chunk_anchors(parsed.text, chunks, parsed.page_spans)  # 원문 쪽 — LLM 없음
-    spans = get_settings().ingest_atomize == "spans"
 
     def anchor_for(chunk: Chunk, atom) -> tuple | None:
         rng = anchors.get(chunk.order)
         if rng is None:
             return None
-        if spans:   # 본문이 원문 그대로 — 정확한 쪽 범위(여러 쪽에 걸치면 시작~끝)
-            exact = exact_span_anchor(parsed.text, parsed.page_spans, atom.body_md,
-                                      next((s for p, s, _ in parsed.page_spans if p == rng[0]), 0))
-            if exact is not None:
-                return exact
+        # 본문이 원문 그대로 — 정확한 쪽 범위(여러 쪽에 걸치면 시작~끝)
+        exact = exact_span_anchor(parsed.text, parsed.page_spans, atom.body_md,
+                                  next((s for p, s, _ in parsed.page_spans if p == rng[0]), 0))
+        if exact is not None:
+            return exact
         return refine_to_page(parsed.text, parsed.page_spans, rng, set(tokens(f"{atom.title} {atom.body_md}")), tokens)
     done = set(source.progress.get("chunks_done", []))
     todo = [c for c in chunks if c.order not in done]
@@ -689,26 +646,13 @@ def _decompose_all(
         tuple(r.path): r.id
         for r in db.scalars(select(DocumentSection).where(DocumentSection.source_id == source_id))
     }
-    doc_brief = brief(source.doc_profile)
-
-    def decompose(chunk: Chunk):
-        if spans:   # 원문 구간 그대로 — LLM 호출 없음, 임베딩만
-            atoms = [a for a, _, _ in split_spans(chunk.text, chunk.heading_path)]
-            return chunk, atoms, embedder.embed([a.body_md for a in atoms]) if atoms else []
-        result, error, latency_ms, transient = _call_llm(
-            llm, AtomicDecomposeOut, system=DECOMPOSE_SYSTEM_PROMPT,
-            user=decompose_build_user_prompt(chunk.text, chunk.heading_path, brief=doc_brief),
-        )
-        sink.add(_llm_call_row(user_id, llm, "decompose", result, error, latency_ms))
-        if transient:   # 이 청크는 끝난 것으로 기록하지 않는다 — 문서를 멈추고, 재시도하면 이 청크부터
-            raise LLMTransportError(error or "transport error")
-        atoms = result.parsed.atoms if result is not None else []  # 실패한 청크는 건너뛴다(끝난 것으로 기록)
-        vectors = embedder.embed([a.body_md for a in atoms]) if atoms else []  # 원자문서당 임베딩 1회(검색용 dense)
-        return chunk, atoms, vectors
+    def atomize(chunk: Chunk):
+        atoms = [a for a, _, _ in split_spans(chunk.text, chunk.heading_path)]
+        return chunk, atoms, embedder.embed([a.body_md for a in atoms]) if atoms else []
 
     stopping = False
     with ThreadPoolExecutor(max_workers=max(1, concurrency)) as pool:
-        pending: set[Future] = {pool.submit(decompose, c) for c in todo}
+        pending: set[Future] = {pool.submit(atomize, c) for c in todo}
         try:
             while pending:
                 finished, pending = wait(pending, return_when=FIRST_COMPLETED)
@@ -801,155 +745,31 @@ def _load_atoms(db: Session, source_id: UUID) -> list[_AtomRow]:
     ]
 
 
-# --- b. 후보 집계 + 승격 게이트 (LLM 없음) --------------------------------------------------------
+# --- b. 후보 집계 (LLM 없음) — 개념 검수의 '추가할 개념' 제안용 -------------------------------------------
 
-def _gate(
-    db: Session, source_id: UUID, user_id: UUID, atoms: list[_AtomRow], embedder: EmbeddingProvider, sink: _CallSink,
-) -> tuple[list[Promoted] | None, int, int]:
-    """이 문서의 후보를 사용자 코퍼스 누적 집계(concept_candidates)에 합치고 게이트를 적용한다.
-
-    반환 (이 문서에 나오는 승격 개념 — 원자문서 번호는 이 문서 기준, 새로 만든 엔티티 수, 새 병합 제안 수).
-    상한 초과로 재확인이 필요하면 (None, 0, 0).
-    """
-    settings = get_settings()
-    source = db.get(SourceDocument, source_id)
+def _collect_candidates(db: Session, source_id: UUID, user_id: UUID, atoms: list[_AtomRow]) -> None:
+    """이 문서의 용어 후보를 사용자 누적 집계(concept_candidates)에 합친다 — 노드는 만들지 않는다.
+    개념 검수에서 지도에 없는 자주 나온 용어를 '추가할 개념'으로 보여 줄 때 쓴다(agents/concept_review.suggestions).
+    예전 승격 게이트(빈도로 노드를 먼저 만들고, 개념 지도가 곧 걷어 내던 것)는 2026-11-16에 뺐다."""
     headings = list(db.scalars(select(DocumentSection.title).where(DocumentSection.source_id == source_id)))
-    inputs = [AtomInput(a.index, a.title, a.body, a.path, a.tags) for a in atoms]
-    id_of = {a.index: a.id for a in atoms}
-
     lock_user(db, user_id)
-    stored = {c.norm_key: c for c in db.scalars(
-        select(ConceptCandidate).where(ConceptCandidate.user_id == user_id)
-    )}
-    # 수동 지정 용어는 통계 추출이 못 뽑아도 이 문서에서의 등장을 센다
-    local = collect_candidates(inputs, headings, forced=[c.display for c in stored.values() if c.pinned])
-    # 누적: 다른 문서에서 이미 센 원자문서 + 이 문서에서 찾은 원자문서
-    merged: dict[str, Candidate] = {}
-    this_doc_atoms = {a.id for a in atoms}
-    # 지난 집계가 가리키는 원자문서 중 지금 남아 있는 것만 — 지운 자료의 원자문서가 남아 있으면 연결이 외래 키 위반으로 실패한다
-    prior_all = {i for k in local if (pc := stored.get(k)) for i in (pc.atomic_ids or [])} - this_doc_atoms
+    stored = {c.norm_key: c for c in db.scalars(select(ConceptCandidate).where(ConceptCandidate.user_id == user_id))}
+    local = collect_candidates([AtomInput(a.index, a.title, a.body, a.path, a.tags) for a in atoms], headings)
+    this_doc = {a.id for a in atoms}
+    id_of = {a.index: a.id for a in atoms}
+    # 지난 집계가 가리키는 원자문서 중 지금 남아 있는 것만 — 지운 자료의 원자문서를 계속 세지 않는다
+    prior_all = {i for k in local if (pc := stored.get(k)) for i in (pc.atomic_ids or [])} - this_doc
     alive = set(db.scalars(select(AtomicDocument.id).where(AtomicDocument.id.in_(prior_all)))) if prior_all else set()
     for key, c in local.items():
-        prior = stored.get(key)
-        prior_ids = [i for i in (prior.atomic_ids if prior else []) if i not in this_doc_atoms and i in alive]
-        ids = prior_ids + [id_of[i] for i in c.atom_indices]
-        merged[key] = Candidate(key, prior.display if prior else c.display, ids, c.in_heading or bool(prior and prior.in_heading), c.origins)
-    pinned = {k for k, c in stored.items() if c.pinned}
-    total_atoms = db.scalar(select(func.count()).select_from(AtomicDocument).where(AtomicDocument.user_id == user_id)) or 0
-
-    n_atoms = max(total_atoms, len(atoms))
-    threshold = effective_threshold(
-        source.promotion_threshold or settings.promotion_threshold or DEFAULT_PROMOTION_THRESHOLD, n_atoms,
-    ) if source.estimate is None or not source.estimate.get("user_threshold") else source.promotion_threshold
-    title_keys = title_key_sets([AtomInput(a.index, a.title, "", a.path) for a in atoms])
-
-    def local_outcome(t: int) -> cost_core.GateOutcome:
-        # 게이트는 누적 빈도로 판정하고, 비용은 이 문서에 나오는 승격 개념만큼 든다
-        keys = {p.key for p in promote(merged, threshold=t, pinned=pinned, total_atoms=n_atoms)}
-        here = [Promoted(k, local[k].display, tuple(local[k].atom_indices), "", local[k].doc_freq) for k in keys if k in local]
-        return gate_outcome(here, title_keys)
-
-    # 실제 원자문서 기준으로 비용을 다시 맞춘다 — 넘으면 임계치를 자동으로 올리고, 그래도 안 되면 재확인
-    threshold = _fit_threshold(db, source, threshold, local_outcome, settings)
-    if threshold is None:
-        db.commit()
-        return None, 0, 0
-
-    promoted_all = promote(merged, threshold=threshold, pinned=pinned, total_atoms=max(total_atoms, len(atoms)))
-    # 새로 승격되는 개념 이름은 문서당 한 번에 배치 임베딩한다(병합 후보 계산용). 원자문서별 호출이 아니다.
-    existing = {e.norm_key: e for e in db.scalars(
-        select(Entity).where(Entity.user_id == user_id, Entity.norm_key.in_([p.key for p in promoted_all]))
-    )} if promoted_all else {}
-    # 승인된 병합으로 흡수된 이름은 후보가 살아남은 엔티티를 가리킨다 — 이름(norm_key)으로만 찾으면 옛 이름으로 엔티티를 새로 만들어
-    # 사용자가 승인한 병합이 다음 업로드에서 되돌아간다(코드 리뷰 2026-10-12)
-    for p in promoted_all:
-        row = stored.get(p.key)
-        if p.key not in existing and row is not None and row.entity_id is not None:
-            kept = db.get(Entity, row.entity_id)
-            if kept is not None and kept.user_id == user_id:
-                existing[p.key] = kept
-    fresh = [p for p in promoted_all if p.key not in existing]
-    vectors = dict(zip([p.key for p in fresh], embedder.embed([p.display for p in fresh]), strict=True)) if fresh else {}
-    new_vectors: list[EntityVector] = []
-    entity_of: dict[str, Entity] = dict(existing)
-    for p in fresh:
-        e = _find_entity_by_name(db, user_id, p.display)
-        if e is None:
-            e = Entity(user_id=user_id, name=p.display, entity_type="concept", dense=vectors[p.key],
-                       lang=detect_language(p.display), norm_key=p.key)
-            db.add(e)
-            db.flush()
-            new_vectors.append(EntityVector(e.id, e.entity_type, e.dense))
-        elif e.norm_key is None:
-            e.norm_key = p.key
-        entity_of[p.key] = e
-
-    promoted_keys = {p.key: p for p in promoted_all}
-    for key, c in merged.items():
         row = stored.get(key)
         if row is None:
             row = ConceptCandidate(user_id=user_id, norm_key=key, display=c.display)
             db.add(row)
-        row.atomic_ids = list(dict.fromkeys(c.atom_indices))
-        row.in_heading = c.in_heading
-        if key in promoted_keys:
-            row.entity_id = entity_of[key].id
-            row.promoted_reason = row.promoted_reason or promoted_keys[key].reason
+        prior = [i for i in (row.atomic_ids or []) if i not in this_doc and i in alive]
+        row.atomic_ids = list(dict.fromkeys(prior + [id_of[i] for i in c.atom_indices]))
+        row.in_heading = c.in_heading or bool(row.in_heading)
         row.updated_at = func.now()
-    db.flush()
-
-    have = set(db.execute(
-        select(Mention.atomic_id, Mention.entity_id).where(Mention.entity_id.in_([e.id for e in entity_of.values()]))
-    ).all()) if entity_of else set()
-    # 학습 구조(골격·표현 목록)가 반영된 다른 문서의 원자문서는 그 구조가 노드 연결을 관리한다 — 누적 승격이 거기에 다시 연결을
-    # 붙이면 골격이 걷어 낸 노드가 되살아난다(코드 리뷰 2026-10-12). 이 문서 자신은 뒤의 구조 단계가 다시 정리한다.
-    prior_atoms = {i for p in promoted_all for i in merged[p.key].atom_indices} - this_doc_atoms
-    managed = set(db.scalars(
-        select(AtomicDocument.id)
-        .join(DocumentSkeleton, DocumentSkeleton.source_id == AtomicDocument.source_id)
-        .where(AtomicDocument.id.in_(prior_atoms), DocumentSkeleton.applied_at.is_not(None))
-    )) if prior_atoms else set()
-    for p in promoted_all:
-        eid = entity_of[p.key].id
-        for atomic_id in dict.fromkeys(merged[p.key].atom_indices):
-            if atomic_id in managed:
-                continue
-            if (atomic_id, eid) not in have:
-                db.add(Mention(atomic_id=atomic_id, entity_id=eid, confidence=1.0))
-                have.add((atomic_id, eid))
-
-    merges = _generate_merge_candidates(db, user_id, new_vectors)
-    local_promoted = [
-        Promoted(p.key, entity_of[p.key].name, tuple(local[p.key].atom_indices), p.reason, p.doc_freq)
-        for p in promoted_all if p.key in local
-    ]
-    _progress_update(source, concepts=len(local_promoted))
-    source.promotion_threshold = threshold
-    _flush_calls(db, sink)
     db.commit()
-    _refresh_metrics(db, user_id)  # 개념 노드가 그래프에 먼저 나타난다(관계는 이어서 채워진다)
-    return local_promoted, len(new_vectors), merges
-
-
-def _fit_threshold(db, source, threshold: int, local_outcome, settings) -> int | None:
-    cap = settings.ingest_cost_cap_usd
-    if cap is None:
-        return threshold
-    history, _ = _history(db)
-    unit = cost_core.unit_costs(settings.llm_model_bulk, settings.embedding_model, history, settings.llm_prices())
-    curve = {t: local_outcome(t) for t in range(threshold, threshold + THRESHOLD_SPAN)}
-    # 분해·임베딩은 이미 끝났다 — 남은 비용(관계·카드)만 상한에서 이미 쓴 추정분을 뺀 예산과 비교한다
-    spent = (source.estimate or {}).get("breakdown", {})
-    already = spent.get("decompose", 0.0) + spent.get("embed", 0.0)
-    plan = cost_core.fit_to_cap(0, 0, curve, unit, threshold, max(0.0, cap - already))
-    if plan.fits_cap or source.warning in ("over_cap_confirmed", "cost_cap_confirmed"):
-        if plan.raised_from is not None:
-            _progress_update(source, threshold_raised_from=plan.raised_from)
-        source.estimate = {**(source.estimate or {}), "deep_stage": plan.as_dict()}
-        return plan.threshold
-    source.status, source.warning = "awaiting_confirmation", "over_cap"
-    source.estimate = {**(source.estimate or {}), "deep_stage": plan.as_dict()}
-    return None
 
 
 def _find_entity_by_name(db: Session, user_id: UUID, name: str) -> Entity | None:
@@ -991,91 +811,138 @@ def _generate_merge_candidates(db: Session, user_id: UUID, new_entities: list[En
     return created
 
 
-# --- c. 관계 판정 + 카드 (승격 개념에만, 끝나는 대로 기록) -------------------------------------------
+# --- c. 카드 — 첫 처리('ready') 뒤 따로(DECISIONS 0054) -------------------------------------------------
 
-def _relations_and_cards(
-    db: Session, source_id: UUID, user_id: UUID, atoms: list[_AtomRow], promoted: list[Promoted],
-    llm: LLMProvider, embedder: EmbeddingProvider, sink: _CallSink, concurrency: int, *, relations: bool = True,
-) -> None:
-    """relations=False면 공출현 관계 판정을 건너뛰고 카드만 — 학습 골격이 관계를 대신 만든다."""
+MAX_EXPRESSION_CARDS = 80   # 언어 표현 자료 하나의 카드 상한(비용 상한)
+
+
+def _expression_card_targets(db: Session, source_id: UUID) -> list[UUID]:
+    """언어 표현 자료 → 카드를 만들 원자문서(표현마다 근거 1개). 얇은 원자문서(목차·제목)와 이미 고른 것과 거의 같은
+    원자문서(반복 슬라이드)는 건너뛴다. 개념 지도 자료는 개념마다 카드를 만든다(agents/cards — 이 함수를 쓰지 않는다)."""
+    sk = db.get(DocumentSkeleton, source_id)
+    if sk is None or sk.applied_at is None or sk.mode != "expressions":
+        return []
+    bodies = {str(i): b for i, b in db.execute(
+        select(AtomicDocument.id, AtomicDocument.body_md).where(AtomicDocument.source_id == source_id))}
+    picked: list[str] = []
+    for it in (it for t in sk.topics for it in t.get("items", [])):
+        solid = [x for x in it.get("evidence_atomic_ids", []) if x in bodies and concept_cards.substance(bodies[x]) >= concept_cards.THIN_LETTERS]
+        first = next((x for x in solid if x not in picked), None)
+        if first is None or any(x in picked for x in solid[:1]):
+            continue   # 근거가 얇거나, 다른 표현이 이미 고른 근거로 덮인다
+        if concept_cards.is_near_duplicate(bodies[first], [bodies[x] for x in picked]):
+            continue
+        picked.append(first)
+    return [UUID(x) for x in picked][:MAX_EXPRESSION_CARDS]
+
+
+def _enrich_stage(db: Session, source_id: UUID, user_id: UUID, llm: LLMProvider, embedder: EmbeddingProvider,
+                  sink: _CallSink, concurrency: int) -> None:
+    """첫 처리('ready') 뒤 카드를 채운다 — 사용자는 그동안 지도·원문·질문을 쓴다(첫 처리 시간·비용을 늘리지 않게).
+    멱등: 카드가 이미 있는 개념(언어 표현은 원자문서)은 건너뛴다. 비용 상한에 닿으면 남은 호출을 보내지 않고 멈춘다(문서는 ready 그대로).
+    진행은 progress.enrich(running|done|stopped)·cards_total·cards_done."""
+    sk = db.get(DocumentSkeleton, source_id)
+    if sk is None or sk.applied_at is None:
+        return
     source = db.get(SourceDocument, source_id)
-    names = {p.key: p.display for p in promoted}
-    entity_ids = {
-        e.norm_key: e.id for e in db.scalars(
-            select(Entity).where(Entity.user_id == user_id, Entity.norm_key.in_(list(names)))
-        )
-    } if names else {}
-    occurrences = [ConceptOccurrence(p.key, p.display, tuple(sorted(p.atom_indices))) for p in promoted]
-    pairs = cooccurring_pairs(occurrences)
-    batches = make_batches(pairs, {a.index: len(a.body) for a in atoms}) if relations else []
-    placements = _placements(atoms, promoted, db, source_id)
-    texts = {a.index: (a.title, a.body) for a in atoms}
-    atom_id = {a.index: a.id for a in atoms}
+    atom_ids = list(db.scalars(select(AtomicDocument.id).where(AtomicDocument.source_id == source_id)))
+    observed = observed_embedding_provider(sink, user_id, "cards", embedder, source_id=source_id)  # type: ignore[arg-type]
+    if sk.mode == "expressions":
+        targets = _expression_card_targets(db, source_id)
+        have = set(db.scalars(select(Card.atomic_id).where(Card.atomic_id.in_(targets)))) if targets else set()
+        todo: list = [a for a in targets if a not in have]
+        total = len(targets)
 
-    inputs = [AtomInput(a.index, a.title, "", a.path) for a in atoms]
-    targets = card_targets(promoted, title_key_sets(inputs))
-    with_cards = set(db.scalars(select(Card.atomic_id).where(Card.atomic_id.in_([atom_id[i] for i in targets])))) if targets else set()
-    card_todo = [atom_id[i] for i in sorted(targets) if atom_id[i] not in with_cards]
-    done_batches = set(source.progress.get("relation_batches_done_ids", []))
-    _progress_update(
-        source, relation_batches_total=len(batches), relation_batches_done=len(done_batches),
-        cards_total=len(targets), cards_done=len(targets) - len(card_todo),
-    )
+        def work(aid: UUID):
+            return cards.generate_expression_card(aid, user_id, llm=llm, embedder=embedder, meter=sink.meter)
+    else:
+        concepts = cards.concepts_for_source(db, source_id)
+        have = set(db.scalars(select(Card.entity_id).where(Card.atomic_id.in_(atom_ids)))) if atom_ids else set()
+        answers = list(db.scalars(select(Card.answer).where(Card.atomic_id.in_(atom_ids)))) if atom_ids else []
+        todo = [c for c in concepts if c.entity_id not in have]
+        total = len(concepts)
+        lang, translate_to = cards.card_language(db, source_id)
+        # 문서 요약 + 공부 방식별 문항 방식(11-28 A/B: 근거 대조 통과율 같음, 의도한 꼴 쪽으로 — eval/results/cardmode-*)
+        profile = doc_brief(source.doc_profile) + concept_cards.mode_guide(source.profile)
+
+        def work(c):
+            return cards.draft_cards_for_concept(c, llm, observed, lang=lang, translate_to=translate_to, brief=profile)
+    _progress_update(source, enrich="running", cards_total=total, cards_done=total - len(todo))
     db.commit()
 
-    def judge(n: int, batch: Batch):
-        result, error, latency_ms, transient = _call_llm(
-            llm, RelationBatchOut, system=RELATE_SYSTEM_PROMPT, user=relate_build_user_prompt(batch, names, texts),
-        )
-        sink.add(_llm_call_row(user_id, llm, "relate", result, error, latency_ms))
-        if transient:
-            raise LLMTransportError(error or "transport error")
-        return "relate", n, batch, (result.parsed if result is not None else None)
-
-    def card(aid: UUID):
-        try:
-            qa.generate_cards_for_atomic(aid, user_id, llm=llm, embedder=embedder, meter=sink.meter)
-        except Exception:  # 카드 1장 실패가 문서 전체를 막으면 안 된다
-            log.exception("card generation failed for atomic %s", aid)
-        return "card", aid, None, None
-
-    last_refresh = time.monotonic()
-    stopping = False
+    stopped = False
     with ThreadPoolExecutor(max_workers=max(1, concurrency)) as pool:
-        pending: set[Future] = {pool.submit(judge, n, b) for n, b in enumerate(batches) if n not in done_batches}
-        pending |= {pool.submit(card, aid) for aid in card_todo}
+        futures = [pool.submit(work, x) for x in todo]     # 지도 순서대로 저장한다(중복 거름이 앞 개념을 남기게)
         try:
-            while pending:
-                finished, pending = wait(pending, return_when=FIRST_COMPLETED)
+            for fut in futures:
+                if stopped:
+                    fut.cancel()
+                    continue
+                try:
+                    out = fut.result()
+                except Exception:  # 개념 하나의 실패가 나머지를 막으면 안 된다
+                    log.exception("card generation failed for source %s", source_id)
+                    out = None
+                if isinstance(out, cards.ConceptCardsDraft) and not out.skipped:
+                    res = out.result
+                    sink.add(llm_call_row(
+                        user_id=user_id, agent="cards", purpose="concept_cards", model=getattr(llm, "model", "unknown"),
+                        usage=res.usage if res is not None else None, latency_ms=out.latency_ms,
+                        attempts=res.attempts if res is not None else 0, ok=res is not None, error=out.error, source_id=source_id))
+                    cards.save_concept_cards(db, user_id, out, answers, translate_to)
                 source = db.get(SourceDocument, source_id)
-                db.refresh(source)
-                if source.status == "cancelled":
-                    for f in pending:
-                        f.cancel()
-                    raise Cancelled()
-                for fut in finished:
-                    kind, n, batch, parsed = fut.result()
-                    if kind == "relate":
-                        lock_user(db, user_id)
-                        _persist_judgements(db, user_id, batch, parsed, entity_ids, placements, atom_id)
-                        ids = sorted(set(source.progress.get("relation_batches_done_ids", [])) | {n})
-                        _progress_update(source, relation_batches_done_ids=ids, relation_batches_done=len(ids))
-                    else:
-                        _progress_update(source, cards_done=int(source.progress.get("cards_done", 0)) + 1)
-                _progress_update(source, **_spent(sink))
+                _progress_update(source, cards_done=int(source.progress.get("cards_done", 0)) + 1, **_spent(sink))
                 _flush_calls(db, sink)
                 db.commit()
-                if time.monotonic() - last_refresh >= METRICS_REFRESH_SEC:
-                    _refresh_metrics(db, user_id)
-                    last_refresh = time.monotonic()
-                if not stopping and _over_cap(sink):
-                    stopping, pending = True, _cancel_not_started(pending)
-        except BaseException:
-            _cancel_not_started(pending)   # 예외로 빠질 때도 시작 안 한 호출은 보내지 않는다(분해 단계와 같은 이유)
-            raise
-    if stopping:
-        _refresh_metrics(db, user_id)  # 끝난 관계까지는 그래프에 보이게
-        raise CostCapReached()
+                if _over_cap(sink):
+                    stopped = True
+                    log.warning("cost cap reached while making cards for %s — stopping", source_id)
+        finally:
+            for f in futures:
+                f.cancel()
+    _flush_calls(db, sink)
+    db.commit()
+    if sk.mode == "concepts" and not stopped:
+        stopped = _explain_stage(db, source_id, user_id, llm, embedder, concurrency)
+    source = db.get(SourceDocument, source_id)
+    _progress_update(source, enrich="stopped" if stopped else "done", **_spent(sink))
+    db.commit()
+
+
+def _explain_stage(db: Session, source_id: UUID, user_id: UUID, llm: LLMProvider, embedder: EmbeddingProvider,
+                   concurrency: int) -> bool:
+    """모든 개념의 쉬운 설명을 미리(DECISIONS 0054 — 개념당 약 $0.001, 처음 열 때 기다리지 않게). 화면 언어는 사용자 설정.
+    근거가 얇은 개념은 만들지 않는다(카드와 같은 규칙). 이미 있는 설명은 건너뛴다. 사용량 한도에 닿으면 멈춘다 → True.
+    explain.create가 자기 세션으로 기록하므로 스레드마다 세션을 따로 연다."""
+    from app.agents import explain
+
+    lang = db.scalar(select(UserSettings.ui_locale).where(UserSettings.user_id == user_id)) or "ko"
+    have = set(db.scalars(select(ConceptExplanation.entity_id).where(ConceptExplanation.user_id == user_id,
+                                                                     ConceptExplanation.lang == lang)))
+    todo = [c.entity_id for c in cards.concepts_for_source(db, source_id)
+            if c.entity_id not in have and not concept_cards.pick_evidence(c)[1]]
+    source = db.get(SourceDocument, source_id)
+    _progress_update(source, explain_total=len(todo), explain_done=0)
+    db.commit()
+    blocked = threading.Event()
+
+    def one(entity_id: UUID) -> None:
+        if blocked.is_set():
+            return
+        with SessionLocal() as s:
+            try:
+                explain.create(s, user_id, entity_id, lang, llm=llm, embedder=embedder)
+            except UsageLimitError:
+                blocked.set()
+            except Exception:  # 설명 하나의 실패가 나머지를 막으면 안 된다 — 개념 패널을 열면 다시 만든다
+                log.exception("explanation failed for entity %s", entity_id)
+
+    with ThreadPoolExecutor(max_workers=max(1, concurrency)) as pool:
+        for _ in pool.map(one, todo):
+            source = db.get(SourceDocument, source_id)
+            _progress_update(source, explain_done=int(source.progress.get("explain_done", 0)) + 1)
+            db.commit()
+    return blocked.is_set()
 
 
 def _skeleton_enabled(settings, llm: LLMProvider) -> bool:
@@ -1084,8 +951,31 @@ def _skeleton_enabled(settings, llm: LLMProvider) -> bool:
     if not getattr(settings, "skeleton_stage", False):
         return False
     if isinstance(llm, HeuristicMockLLMProvider):
-        return settings.ingest_concepts == "map"
+        return True
     return not settings.mock_mode and not isinstance(llm, MockLLMProvider)
+
+
+MAP_ATTEMPTS = 2   # 지도 단계는 한 번 다시 — 일시적 오류(망·429)로 문서 전체가 지도 없이 끝나지 않게
+
+
+class MapFailed(RuntimeError):
+    """개념 지도를 끝내 못 만들었다 — 문서는 실패로 남는다(원자문서는 남아 검색되고, 다시 처리하면 이어서 한다).
+    예전에는 공출현 관계 판정으로 내려가 '완료'로 보였다(11-16 검토: 일시적 오류 한 번에 문서가 조용히 낮은 품질로 끝남)."""
+
+
+def _map_stage(db: Session, source_id: UUID, llm: LLMProvider, embedder: EmbeddingProvider) -> tuple[int, int]:
+    """학습 구조(개념 지도·언어 표현)를 만들고 반영한다. 반환 (새 노드 수, 새 병합 제안 수). 끝내 실패하면 MapFailed."""
+    for attempt in range(1, MAP_ATTEMPTS + 1):
+        before = set(db.scalars(select(Entity.id).where(Entity.user_id == db.get(SourceDocument, source_id).user_id)))
+        if _structure_stage(db, source_id, llm, embedder):
+            src = db.get(SourceDocument, source_id)
+            fresh = list(db.scalars(select(Entity).where(Entity.user_id == src.user_id, Entity.id.not_in(before),
+                                                         Entity.dense.is_not(None))))
+            merges = _generate_merge_candidates(db, src.user_id, [EntityVector(e.id, e.entity_type, e.dense) for e in fresh])
+            db.commit()
+            return len(fresh), merges
+        log.warning("map stage attempt %d/%d failed for source %s", attempt, MAP_ATTEMPTS, source_id)
+    raise MapFailed("개념 지도를 만들지 못했습니다 — 다시 처리하면 나눈 원문은 그대로 두고 지도부터 다시 만듭니다")
 
 
 def _structure_stage(db: Session, source_id: UUID, llm: LLMProvider, embedder: EmbeddingProvider) -> bool:
@@ -1108,7 +998,7 @@ def _structure_stage(db: Session, source_id: UUID, llm: LLMProvider, embedder: E
 
 def _expressions_stage(db: Session, source_id: UUID, llm: LLMProvider) -> bool:
     """언어 습득형 워크플로: L1 표현·문형(에이전트) → L2 원문 대조 검증(도구) → 반영(그래프 노드 없음).
-    실패하면 False — 호출자가 예전 방식(공출현 관계)으로 되돌아간다(문서 처리 자체는 실패시키지 않는다)."""
+    실패하면 False — 호출자(_map_stage)가 한 번 다시 하고, 그래도 안 되면 문서를 실패로 남긴다."""
     from app.agents import expressions as expressions_agent
 
     source = db.get(SourceDocument, source_id)
@@ -1122,7 +1012,7 @@ def _expressions_stage(db: Session, source_id: UUID, llm: LLMProvider) -> bool:
         db.commit()
         return True
     except Exception:
-        log.exception("expressions stage failed for source %s — falling back to co-occurrence relations", source_id)
+        log.exception("expressions stage failed for source %s", source_id)
         db.rollback()
         source = db.get(SourceDocument, source_id)
         _progress_update(source, skeleton="failed")
@@ -1132,7 +1022,7 @@ def _expressions_stage(db: Session, source_id: UUID, llm: LLMProvider) -> bool:
 
 def _skeleton_stage(db: Session, source_id: UUID, llm: LLMProvider, embedder: EmbeddingProvider) -> bool:
     """학습 골격 추출·반영. 관계 단계만 사고 모드를 켠다(로컬 사고 모델 — 유형 오류·허브가 줄었다, 2026-10-09 실측).
-    실패하면 False(호출자가 R2로 되돌아간다) — 문서 처리 자체를 실패로 만들지 않는다."""
+    실패하면 False — 호출자(_map_stage)가 한 번 다시 하고, 그래도 안 되면 문서를 실패로 남긴다."""
     # 순환 import 방지(skeleton → metrics → …)
     from app.agents import skeleton as skeleton_agent
 
@@ -1149,62 +1039,13 @@ def _skeleton_stage(db: Session, source_id: UUID, llm: LLMProvider, embedder: Em
         _progress_update(source, skeleton="done", skeleton_edges=result["edges"])
         db.commit()
         return True
-    except Exception:  # 골격이 실패해도 문서는 예전 방식으로 끝까지 간다
-        log.exception("skeleton stage failed for source %s — falling back to co-occurrence relations", source_id)
+    except Exception:
+        log.exception("skeleton stage failed for source %s", source_id)
         db.rollback()
         source = db.get(SourceDocument, source_id)
         _progress_update(source, skeleton="failed")
         db.commit()
         return False
-
-
-def _placements(atoms: list[_AtomRow], promoted: list[Promoted], db: Session, source_id: UUID) -> dict[str, Placement]:
-    sections = db.execute(select(DocumentSection.path).where(DocumentSection.source_id == source_id)).all()
-    heading_keys = [(tuple(p), ngram_keys(tokens(p[-1]), MAX_TERM_WORDS)) for (p,) in sections if p]
-    by_index = {a.index: a for a in atoms}
-    out: dict[str, Placement] = {}
-    for p in promoted:
-        hp = tuple(path for path, keys in heading_keys if p.key in keys)
-        ap = tuple(by_index[i].path for i in p.atom_indices if i in by_index and by_index[i].path)
-        out[p.key] = Placement(hp, ap)
-    return out
-
-
-def _persist_judgements(
-    db: Session, user_id: UUID, batch: Batch, parsed: RelationBatchOut | None,
-    entity_ids: dict[str, UUID], placements: dict[str, Placement], atom_id: dict[int, UUID],
-) -> None:
-    if parsed is None:
-        return
-    seen: set[tuple] = set()
-    for j in parsed.judgements:
-        if j.predicate == "NONE" or not (0 <= j.pair < len(batch.pairs)):
-            continue
-        pair = batch.pairs[j.pair]
-        subj, obj = orient(pair, j.predicate, j.subject == "A")
-        check = None
-        if j.predicate == "PART_OF":
-            check = check_part_of(placements.get(subj, Placement((), ())), placements.get(obj, Placement((), ())))
-            if check == "flipped":  # 목차가 반대 방향을 명시한다 — 결정적으로 뒤집는다(방향 반전 버그)
-                subj, obj = obj, subj
-        s_id, o_id = entity_ids.get(subj), entity_ids.get(obj)
-        if s_id is None or o_id is None or s_id == o_id:
-            continue
-        key = (s_id, o_id, j.predicate)
-        if key in seen:
-            continue
-        seen.add(key)
-        evidence = j.evidence if j.evidence in pair.evidence else pair.evidence[0]
-        exists = db.scalar(select(Relation).where(
-            Relation.subject_id == s_id, Relation.object_id == o_id, Relation.predicate == j.predicate,
-        ))
-        if exists is not None:
-            continue
-        db.add(Relation(
-            user_id=user_id, subject_id=s_id, object_id=o_id, predicate=j.predicate,
-            confidence=j.confidence, evidence_atomic_id=atom_id.get(evidence), direction_check=check,
-        ))
-    db.flush()
 
 
 def _refresh_metrics(db: Session, user_id: UUID) -> None:

@@ -3,11 +3,12 @@
 // 통합 AI 사용량 — Claude·ChatGPT 구독처럼 금액 대신 % 막대와 초기화 시각. 스튜디오 생성·문서 처리·질문이 같은 한도를 쓴다.
 // 만들어 둔 것 보기·복습·필기는 한도와 무관하다(ⓘ).
 import { useEffect, useState } from "react";
+import { Icon } from "@/components/icon";
 import { InfoTip } from "@/components/info-tip";
 import { useT } from "@/i18n";
-import { api } from "@/lib/api";
+import { api, usageLimitResetsAt } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import type { UsageLimitsOut } from "@/lib/types";
+import type { AssistantResponse, UsageLimitsOut } from "@/lib/types";
 
 export function useUsageLimits(refreshKey: unknown = 0): UsageLimitsOut | null {
   const [lim, setLim] = useState<UsageLimitsOut | null>(null);
@@ -50,6 +51,11 @@ export function UsageBar({ limits, className }: { limits: UsageLimitsOut | null;
       </div>
       <InfoTip size={13} label={t("AI 사용량")}>
         {t("생성·문서 처리·질문이 같은 한도를 씁니다. 5시간 한도는 첫 사용부터 5시간 뒤, 주간 한도는 7일 뒤 초기화됩니다. 만들어 둔 퀴즈·복습·필기는 한도와 관계없습니다.")}
+        {limits.judge_questions_cap > 0 && (
+          <span className="mt-1 block tabular-nums">
+            {t("상위 모델 질문 {n}/{cap}", { n: Math.min(limits.judge_questions_used, limits.judge_questions_cap), cap: limits.judge_questions_cap })}
+          </span>
+        )}
       </InfoTip>
     </div>
   );
@@ -64,6 +70,31 @@ export function LimitNotice({ limits, className }: { limits: UsageLimitsOut | nu
   return (
     <p data-ui className={cn("text-meta text-state-weak", className)}>
       {t("사용량 한도")}{resets ? ` · ${t("{t} 초기화", { t: resetLabel(resets) })}` : ""}
+    </p>
+  );
+}
+
+// 질문이 한도에 막혔을 때의 한 줄(429 usage_limit) — 아니면 null(호출한 쪽의 일반 오류 문구로)
+export function useLimitErrorText(): (err: unknown) => string | null {
+  const t = useT();
+  return (err) => {
+    const at = usageLimitResetsAt(err);
+    if (at === null) return null;
+    return at ? `${t("사용량 한도")} · ${t("{t} 초기화", { t: resetLabel(at) })}` : t("사용량 한도");
+  };
+}
+
+// 상위 모델 질문을 다 써서 빠른 모델로 답했다 — 답 위에 한 줄, 설명은 ⓘ
+export function LightModelNote({ result }: { result: AssistantResponse | null | undefined }) {
+  const t = useT();
+  if (!result?.light_model) return null;
+  return (
+    <p data-ui className="qa-outside-note">
+      <Icon name="info" size={14} /> {t("빠른 모델로 답했어요")}
+      {result.light_resets_at ? ` · ${t("{t} 초기화", { t: resetLabel(result.light_resets_at) })}` : ""}
+      <InfoTip size={12} label={t("빠른 모델")}>
+        {t("5시간마다 상위 모델 질문 횟수가 정해져 있습니다. 다 쓰면 초기화까지 빠른 모델이 답합니다.")}
+      </InfoTip>
     </p>
   );
 }

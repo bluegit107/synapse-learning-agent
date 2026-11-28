@@ -18,10 +18,12 @@ import httpx
 import jwt
 from fastapi import APIRouter, Cookie, Depends, Header, HTTPException, Request, Response, status
 from fastapi.responses import RedirectResponse
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.agents import access as access_agent
+from app.agents import account as account_agent
 from app.agents import consent as consent_agent
 from app.api.deps import current_user
 from app.config import get_settings
@@ -36,6 +38,9 @@ from app.core.security import (
 from app.db import get_db
 from app.models import RefreshToken, User, UserSettings
 from app.schemas import (
+    AccessOut,
+    AccessRedeemIn,
+    AccountDeleteIn,
     AuthProvidersOut,
     ConsentIn,
     ConsentOut,
@@ -89,16 +94,54 @@ def providers() -> AuthProvidersOut:
     """로그인 화면이 어떤 버튼을 보여줄지 — 설정된 것만."""
     s = get_settings()
     return AuthProvidersOut(google=s.google_auth_enabled(), password=s.password_auth_enabled(),
-                            registration=s.registration_open)
+                            registration=s.registration_open, access_codes=s.access_gate_enabled())
+
+
+# 가입 남용 방어 — 코드 없는 계정은 아무 기능도 못 쓰지만, 계정 행 자체를 끝없이 만들게 두지는 않는다.
+# ① 같은 주소에서 한 시간에 N개(프로세스 메모리) ② 서비스 전체 하루 N개(DB — 재시작해도 유지).
+_REG_WINDOW = timedelta(hours=1)
+_reg_by_ip: dict[str, list[datetime]] = {}
+_reg_lock = threading.Lock()
+
+
+def client_ip(request: Request) -> str:
+    """접속 주소. 프록시 뒤(TRUST_PROXY_HEADERS)면 Cloudflare·Vercel이 넣어 준 헤더를 믿는다."""
+    if get_settings().trust_proxy_headers:
+        forwarded = request.headers.get("cf-connecting-ip") or request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+        if forwarded:
+            return forwarded
+    return request.client.host if request.client else "unknown"
+
+
+def _check_signup_limits(db: Session, ip: str, now: datetime) -> None:
+    s = get_settings()
+    if s.registration_per_ip_hour > 0:
+        with _reg_lock:
+            recent = [t for t in _reg_by_ip.get(ip, []) if now - t < _REG_WINDOW]
+            _reg_by_ip[ip] = recent
+            if len(recent) >= s.registration_per_ip_hour:
+                raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "signup_rate_limited")
+    if s.registration_daily_cap > 0:
+        start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        today = db.scalar(select(func.count()).select_from(User).where(User.created_at >= start)) or 0
+        if today >= s.registration_daily_cap:
+            raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "signup_daily_cap")
+
+
+def _record_signup(ip: str, now: datetime) -> None:
+    with _reg_lock:
+        _reg_by_ip.setdefault(ip, []).append(now)
 
 
 @router.post("/register", response_model=TokenResponse, status_code=201)
-def register(req: RegisterRequest, response: Response, db: Session = Depends(get_db),
+def register(req: RegisterRequest, request: Request, response: Response, db: Session = Depends(get_db),
              user_agent: str = Header(default="")) -> TokenResponse:
     if not get_settings().password_auth_enabled():
         raise PASSWORD_DISABLED
     if not get_settings().registration_open:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "registration_closed")
+    ip, now = client_ip(request), datetime.now(UTC)
+    _check_signup_limits(db, ip, now)
     if db.scalar(select(User).where(User.email == req.email.lower())):
         raise HTTPException(status.HTTP_409_CONFLICT, "registration failed")
     user = User(
@@ -114,6 +157,14 @@ def register(req: RegisterRequest, response: Response, db: Session = Depends(get
         db.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, "registration failed") from None
     db.add(UserSettings(user_id=user.id))  # 기본 desired_retention=0.90
+    if req.access_code:
+        # 가입 화면에서 코드를 같이 넣었다 — 틀리면 계정도 만들지 않는다(같은 트랜잭션). 코드 없이 가입한 뒤 /auth/access/redeem도 된다
+        try:
+            access_agent.redeem(db, user, req.access_code, now=now)
+        except access_agent.RedeemError:
+            db.rollback()
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "invalid_access_code") from None
+    _record_signup(ip, now)
     return _issue(db, response, user, None, user_agent)
 
 
@@ -215,24 +266,67 @@ def logout(
     response.delete_cookie(REFRESH_COOKIE, path="/")  # set_cookie와 path가 같아야 실제로 지워진다
 
 
+@router.delete("/me", status_code=204)
+def delete_me(req: AccountDeleteIn, response: Response, db: Session = Depends(get_db), user: User = Depends(current_user)) -> None:
+    """계정 직접 삭제(개인정보 보호법 제36조 — 사용자 피드백 없이). 이메일을 다시 써야 한다. 되돌릴 수 없다.
+    이용 코드 게이트 밖(코드가 없는 계정도 지울 수 있어야 한다)."""
+    try:
+        account_agent.delete_account(db, user.id, req.confirm_email)
+    except account_agent.WrongConfirm:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "이메일이 계정과 다릅니다") from None
+    except account_agent.Busy:
+        raise HTTPException(status.HTTP_409_CONFLICT, "처리 중인 자료가 있습니다 — 끝나거나 취소한 뒤에 지울 수 있습니다") from None
+    response.delete_cookie(REFRESH_COOKIE, path="/")
+
+
+def _user_out(db: Session, user: User, settings: UserSettings | None) -> UserOut:
+    return UserOut(id=user.id, email=user.email, display_name=user.display_name,
+                   locale=(settings.ui_locale if settings else "ko"), access=access_agent.status(db, user.id),
+                   requested_plan=settings.requested_plan if settings else None,
+                   is_admin=get_settings().is_admin(user.email))
+
+
 @router.get("/me", response_model=UserOut)
 def me(db: Session = Depends(get_db), user: User = Depends(current_user)) -> UserOut:
-    settings = db.get(UserSettings, user.id)
-    return UserOut(id=user.id, email=user.email, display_name=user.display_name,
-                   locale=(settings.ui_locale if settings else "ko"))
+    return _user_out(db, user, db.get(UserSettings, user.id))
 
 
 @router.patch("/settings", response_model=UserOut)
 def update_settings(req: SettingsPatch, db: Session = Depends(get_db), user: User = Depends(current_user)) -> UserOut:
-    """프로필 설정 — 지금은 화면 언어만. 설정 행이 없던 이전 계정은 여기서 만든다."""
+    """프로필 설정 — 화면 언어와 고른 요금제(결제 전 관심 표시). 설정 행이 없던 이전 계정은 여기서 만든다."""
     settings = db.get(UserSettings, user.id)
     if settings is None:
         settings = UserSettings(user_id=user.id)
         db.add(settings)
     if req.locale:
         settings.ui_locale = req.locale
+    if req.requested_plan:
+        settings.requested_plan = req.requested_plan
     db.commit()
-    return UserOut(id=user.id, email=user.email, display_name=user.display_name, locale=settings.ui_locale)
+    return _user_out(db, user, settings)
+
+
+# --- 이용 코드 (alembic 0030) ----------------------------------------------------------------------
+
+@router.get("/access", response_model=AccessOut)
+def access_status(db: Session = Depends(get_db), user: User = Depends(current_user)) -> AccessOut:
+    return access_agent.status(db, user.id)
+
+
+@router.post("/access/redeem", response_model=AccessOut)
+def access_redeem(req: AccessRedeemIn, db: Session = Depends(get_db), user: User = Depends(current_user)) -> AccessOut:
+    """코드를 이 계정에 등록한다. 없는 코드·만료·폐기·소진은 모두 같은 400(추측에 단서를 주지 않는다)."""
+    try:
+        access_agent.redeem(db, user, req.code)
+    except access_agent.RedeemError as exc:
+        db.rollback()
+        if exc.reason == "throttled":
+            raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "access_code_throttled") from None
+        if exc.reason == "already":
+            return access_agent.status(db, user.id)     # 이미 넣은 코드 — 지금 상태를 그대로 알려 준다
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "invalid_access_code") from None
+    db.commit()
+    return access_agent.status(db, user.id)
 
 
 # --- Google OIDC ------------------------------------------------------------------------
@@ -293,7 +387,7 @@ def exchange_code(code: str, verifier: str) -> str:
     return token
 
 
-def _user_for_identity(db: Session, ident: oidc.GoogleIdentity) -> User:
+def _user_for_identity(db: Session, ident: oidc.GoogleIdentity, ip: str = "unknown") -> User:
     """sub로 찾고, 없으면 같은 이메일 계정에 연결, 그것도 없으면 새로 만든다.
 
     이메일로 기존 계정에 **연결할 때는 그 계정의 비밀번호를 없애고 로그인 세션을 전부 끊는다** — 지금까지 가입 시
@@ -313,6 +407,11 @@ def _user_for_identity(db: Session, ident: oidc.GoogleIdentity) -> User:
         return user
     if not get_settings().registration_open:   # 공개 시연 — 처음 보는 구글 계정도 새로 만들지 않는다
         raise HTTPException(status.HTTP_403_FORBIDDEN, "registration_closed")
+    try:
+        _check_signup_limits(db, ip, datetime.now(UTC))
+    except HTTPException:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "registration_closed") from None   # 로그인 화면의 같은 안내로
+    _record_signup(ip, datetime.now(UTC))
     user = User(email=ident.email, google_sub=ident.sub, password_hash=None, display_name=ident.name)
     db.add(user)
     db.flush()
@@ -337,7 +436,7 @@ def google_callback(
     except (oidc.OIDCError, httpx.HTTPError):
         return _login_redirect("google_failed")
     try:
-        user = _user_for_identity(db, ident)
+        user = _user_for_identity(db, ident, client_ip(request))
     except IntegrityError:
         db.rollback()
         return _login_redirect("google_failed")

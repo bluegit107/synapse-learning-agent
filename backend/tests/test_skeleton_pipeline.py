@@ -1,16 +1,16 @@
+import pytest
+
 """처리 파이프라인의 골격 단계 — 성공하면 반영, 실패하면 False(호출자가 R2로 되돌아간다). Postgres 필요(없으면 skip)."""
 import uuid
 from datetime import UTC, datetime
 from types import SimpleNamespace
-
-import pytest
 
 from app.agents import ingestion
 from app.core.llm import LLMResult, MockLLMProvider, Usage
 from app.models import AtomicDocument, DocumentSkeleton, Entity, SourceDocument, User
 from app.schemas import SkeletonConceptOut, SkeletonEdgesOut, SkeletonOut, SkeletonTopicOut
 
-pytestmark = [pytest.mark.usefixtures("legacy_pipeline")]  # v1 경로(LLM 분해·골격 S1)를 검증한다 — v2는 test_concept_map
+pytestmark = [pytest.mark.usefixtures("canned_map")]  # 캔드 골격(SkeletonOut)으로 반영·검수를 검증한다 — 맵-리듀스 자체는 test_concept_map
 
 
 class CannedLLM:

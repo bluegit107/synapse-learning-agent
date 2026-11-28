@@ -11,6 +11,7 @@ import { InfoTip } from "@/components/info-tip";
 import { tk, useI18n, useT } from "@/i18n";
 import { api } from "@/lib/api";
 import type { AssistantRunDetail, AssistantRunSummary } from "@/lib/types";
+import { readerHref } from "@/lib/reader-link";
 
 export const STOP_REASON: Record<string, string> = {
   done: tk("완료"),
@@ -106,7 +107,7 @@ export function RunsPage() {
       {!loading && !error && items.length === 0 && (
         <div className="card runs-empty">
           <p>{t("아직 기록이 없습니다. 노트북 아래 질문칸에서 질문하면 여기에 쌓입니다.")}</p>
-          <Link className="btn-secondary" href="/library?ask=1">{t("질문하러 가기")}</Link>
+          <Link className="btn-secondary" href="/">{t("질문하러 가기")}</Link>
         </div>
       )}
       {items.length > 0 && (
@@ -202,7 +203,7 @@ function RunDetail({ run }: { run: AssistantRunDetail }) {
                     {e.kind === "atom" && e.source_id && (
                       <Link
                         className="runs-page-link"
-                        href={`/library?doc=${e.source_id}&view=reader${e.page ? `&page=${e.page}` : ""}${e.atom_id ? `&atom=${e.atom_id}` : ""}`}
+                        href={readerHref(e.source_id, e.page)}
                         title={e.source_filename ?? undefined}
                       >
                         {e.page ? `p.${e.page}` : t("원문")}

@@ -290,7 +290,7 @@ export function SourcesPanel({ checked, onChecked, onReadyChanged, activeDocId, 
           ) : (
             <span className="hint">
               {d.status === "ready"
-                ? t("개념 {concepts} · 원자문서 {atomics}", { concepts: d.progress.concepts, atomics: d.atomic_count })
+                ? t("개념 {concepts}", { concepts: d.progress.concepts })
                 : statusText(d, t)}
             </span>
           )}

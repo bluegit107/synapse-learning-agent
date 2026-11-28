@@ -3,15 +3,15 @@
 import Link from "next/link";
 import { Icon } from "@/components/icon";
 import { useT } from "@/i18n";
-import { readerHref } from "@/lib/reader-link";
-import type { AssistantResponse, QAClaimOut, QAResponse, QASourceOut } from "@/lib/types";
+import { atomHref, conceptHref, readerHref } from "@/lib/reader-link";
+import type { AssistantResponse, QAClaimOut, QASourceOut } from "@/lib/types";
 
 // 질문 답변. 답은 검증을 통과한 문장만 — 문장마다 근거 번호를 달고, 번호는 아래 근거 목록과 이어진다.
 // onPickEntity가 있으면(노트북의 질문칸) "그래프에서 보기"가 페이지 이동 대신 옆 그래프의 노드를 고른다.
 export function QAAnswer({
   result, onPickEntity, onOpenSource,
 }: {
-  result: QAResponse | AssistantResponse;
+  result: AssistantResponse;
   onPickEntity?: (id: string) => void;
   onOpenSource?: (sourceId: string, page: number, anchor?: string | null, pageEnd?: number | null) => void; // 노트북 안: 가운데 칸 원문으로
 }) {
@@ -92,7 +92,7 @@ function SourceItem({
     <li id={`src-${n}`}>
       <span className="qa-ref static">{n}</span>
       <div>
-        <Link href={`/atomics/${source.id}`}>{source.title}</Link>
+        <Link href={atomHref(source.id)}>{source.title}</Link>
         <div className="hint">
           {where}
           {source.page &&
@@ -101,7 +101,7 @@ function SourceItem({
                 <Icon name="file" size={12} /> p.{source.page}
               </button>
             ) : (
-              <Link className="src-page" href={readerHref(source.source_id, source.page, source.id)} title={t("원문 {n}쪽 보기", { n: source.page })}>
+              <Link className="src-page" href={readerHref(source.source_id, source.page)} title={t("원문 {n}쪽 보기", { n: source.page })}>
                 <Icon name="file" size={12} /> p.{source.page}
               </Link>
             ))}
@@ -113,7 +113,7 @@ function SourceItem({
             {t("그래프에서 보기")}
           </button>
         ) : (
-          <Link className="btn-ghost qa-graph" href={`/library?node=${source.entity_id}`}>
+          <Link className="btn-ghost qa-graph" href={conceptHref(source.entity_id)}>
             {t("그래프에서 보기")}
           </Link>
         ))}

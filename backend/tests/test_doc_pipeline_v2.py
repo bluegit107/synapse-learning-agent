@@ -4,7 +4,6 @@ from sqlalchemy import func, select
 
 from app.agents import ingestion
 from app.agents.ingestion import prepare_document, run_ingestion
-from app.config import get_settings
 from app.core.doc_profile import DocumentProfileOut, GlossaryItemOut, brief, build_user_prompt
 from app.core.llm import MockLLMProvider
 from app.core.mock_llm import HeuristicMockLLMProvider
@@ -12,11 +11,6 @@ from app.models import AtomicDocument, LLMCall
 from tests.test_ingestion_pipeline import LECTURE, FakeEmbedder, _make_source
 
 pytestmark = pytest.mark.db
-
-
-@pytest.fixture
-def spans_on(monkeypatch):
-    monkeypatch.setattr(get_settings(), "ingest_atomize", "spans")
 
 
 def _calls(db, source_id, purpose):
@@ -31,8 +25,8 @@ def test_profile_is_made_once_and_reaches_later_prompts(db, tmp_path):
     p = source.doc_profile
     assert p["level"] == "intermediate" and {"프로세스", "스레드"} <= {g["term"] for g in p["glossary"]}
     assert _calls(db, source.id, "doc_profile") == 1
-    # 이후 생성 프롬프트(분해·카드)에 프로필 블록이 들어간다
-    later = [c["user"] for c in llm.calls if c.get("schema") in ("AtomicDecomposeOut", "GeneratedCardDraft")]
+    # 이후 생성 프롬프트(카드)에 프로필 블록이 들어간다
+    later = [c["user"] for c in llm.calls if c.get("schema") == "ConceptCardsGen"]
     assert later and all("## 문서 프로필" in u for u in later)
     # 다시 돌려도 프로필은 다시 만들지 않는다
     ingestion._profile_stage(db, source.id, source.user_id, llm, ingestion._CallSink())
@@ -60,24 +54,23 @@ def test_failed_profile_does_not_stop_the_document(db, tmp_path):
     assert source.doc_profile is None and not (summary.failed and summary.error and "Profile" in summary.error)
 
 
-def test_span_atoms_are_verbatim_and_need_no_llm(db, tmp_path, spans_on):
+def test_span_atoms_are_verbatim_and_need_no_llm(db, tmp_path):
     source = _make_source(db, tmp_path, LECTURE)
     llm = HeuristicMockLLMProvider()
     summary = run_ingestion(source.id, db=db, llm=llm, embedder=FakeEmbedder())
     assert not summary.failed and summary.atomic_count == 3          # 제목 3개 — 짧은 문단은 같은 제목 아래에서 이어진다
     assert _calls(db, source.id, "decompose") == 0
-    assert not any(c.get("schema") == "AtomicDecomposeOut" for c in llm.calls)
     rows = db.execute(select(AtomicDocument.title, AtomicDocument.body_md).where(AtomicDocument.source_id == source.id)).all()
     assert all(b in LECTURE for _, b in rows)                     # 원문 그대로(재작성 없음)
     assert {t for t, _ in rows} == {"프로세스", "스레드", "좀비"}
 
 
-def test_estimate_drops_decompose_cost_for_spans_and_adds_profile(db, tmp_path, spans_on):
+def test_estimate_drops_decompose_cost_for_spans_and_adds_profile(db, tmp_path):
     source = _make_source(db, tmp_path, LECTURE)
     prepare_document(source.id, db=db, force_continue=True)
     db.refresh(source)
     bd = source.estimate["breakdown"]
-    assert bd["decompose"] == 0 and bd["profile"] > 0
+    assert "decompose" not in bd and bd["profile"] > 0
 
 
 def test_profile_prompt_samples_long_documents_and_brief_is_empty_without_profile():

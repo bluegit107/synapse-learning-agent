@@ -22,6 +22,9 @@ test("메모는 줄 높이·오른쪽 여백에, 다른 메모와 겹치면 아�
   const p = placeNote(0.3, [{ x: NOTE_X, y: 0.32 }]);
   assert.ok(p.y >= 0.39);
   assert.equal(placeNote(null, []).y, 0.06);
+  // 아래가 다 찼으면 위로 돌아간다 — 0.9에 겹겹이 쌓이지 않게
+  const low = [0.68, 0.79, 0.9].map((y) => ({ x: NOTE_X, y }));
+  assert.ok(placeNote(0.7, low).y < 0.6);
 });
 
 test("자동 메모는 강조 단서가 있을 때만, 쪽마다 2분에 한 번, 필기 중이면 미룬다", () => {

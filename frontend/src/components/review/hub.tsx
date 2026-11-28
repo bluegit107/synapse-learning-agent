@@ -20,12 +20,13 @@ function HubLink({ doc, node, className, title, children }: {
   const nav = useContext(NavCtx);
   const go = doc ? nav.onOpenDoc && (() => nav.onOpenDoc!(doc)) : node ? nav.onOpenConcept && (() => nav.onOpenConcept!(node)) : undefined;
   if (go) return <button type="button" onClick={go} className={cn("text-left", className)} title={title}>{children}</button>;
-  return <Link href={doc ? `/library?doc=${doc}&view=map` : `/library?node=${node}`} className={className} title={title}>{children}</Link>;
+  return <Link href={doc ? mapHref(doc) : conceptHref(node!)} className={className} title={title}>{children}</Link>;
 }
 
 import type { T } from "@/i18n";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
+import { conceptHref, mapHref } from "@/lib/reader-link";
 import type {
   CardBucketsOut,
   CohortOut,
@@ -198,6 +199,16 @@ function accuracyText(ok: number, n: number, t: T) {
   return p === null ? "—" : t("{p}% · {n}회", { p, n });
 }
 
+const REASON_LABEL: Record<string, string> = {
+  too_easy: tk("너무 쉬움"), too_hard: tk("너무 어려움"), ambiguous: tk("모호함"), off_material: tk("자료 밖"),
+};
+
+function qualityTitle(doc: DocumentReviewStatsOut, t: ReturnType<typeof useT>): string {
+  const parts = [t("첫 시도 정답 {k}/{n}", { k: doc.first_correct, n: doc.first_tries }), `👍 ${doc.thumbs_up} · 👎 ${doc.thumbs_down}`];
+  const reasons = Object.entries(doc.down_reasons ?? {}).map(([r, n]) => `${t(REASON_LABEL[r] ?? r)} ${n}`);
+  return [...parts, ...reasons].join(" · ");
+}
+
 /** 배우는 길 — 문서 한 줄 + 펼치면 단원(저자·골격 순서)별 개념과 단원 퀴즈 */
 function DocPath({ doc, start, busy }: { doc: DocumentReviewStatsOut; start: (b: ScopedSessionIn, label: string) => void; busy: boolean }) {
   const t = useT();
@@ -229,6 +240,14 @@ function DocPath({ doc, start, busy }: { doc: DocumentReviewStatsOut; start: (b:
         </div>
         <span className="hidden w-28 shrink-0 text-right text-meta text-ink-muted tabular-nums sm:block" title={t("누적 정답률")}>
           {accuracyText(doc.correct, doc.reviews, t)}
+          {/* 카드 품질 측정값 — 처음 푼 판단의 정답률 · 👎 수(이유는 올리면) */}
+          {(doc.first_tries > 0 || doc.thumbs_down > 0) && (
+            <span className="block text-micro text-ink-faint" title={qualityTitle(doc, t)}>
+              {doc.first_tries > 0 && t("첫 시도 {p}%", { p: Math.round((doc.first_correct / doc.first_tries) * 100) })}
+              {doc.first_tries > 0 && doc.thumbs_down > 0 && " · "}
+              {doc.thumbs_down > 0 && `👎 ${doc.thumbs_down}`}
+            </span>
+          )}
         </span>
         <QuizButton busy={busy} label={t("퀴즈")} onClick={() => start({ source_id: doc.source_id, limit: 30 }, name)} />
       </div>

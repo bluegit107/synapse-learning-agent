@@ -731,7 +731,8 @@ th, td {
   color: var(--syn-text);
   animation: syn-fade-in var(--syn-dur-base) var(--syn-ease);
 }
-.review-source { align-self: flex-end; font-size: 13px; color: var(--syn-text-muted); }
+.review-source { align-self: flex-end; font-size: 13px; color: var(--syn-text-muted); background: none; border: 0; padding: 0; cursor: pointer; }
+.review-source:hover { color: var(--syn-text); text-decoration: underline; }
 .review-context { text-align: center; font-size: 12px; color: var(--syn-text-faint); margin-top: 16px; }
 kbd {
   font-family: var(--syn-font-mono);
@@ -1240,7 +1241,8 @@ kbd {
   box-shadow: var(--syn-raise-sm);
 }
 .concept-changes li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.concept-changes li > a { font-weight: 600; margin-right: auto; }
+.concept-changes li > button { font-weight: 600; margin-right: auto; background: none; border: 0; padding: 0; cursor: pointer; color: inherit; }
+.concept-changes li > button:hover { text-decoration: underline; }
 
 /* ===== 내비 — 탭 두 개 + 계정 메뉴 (2026-09-30 노트북 배치) ===== */
 @media (max-width: 860px) {
@@ -3394,6 +3396,8 @@ button.nb-source-name { border: 0; background: transparent; padding: 0; font: in
 /* 원문 위 필기·쪽 메모 — 쪽 위에 겹치는 층. 도구가 꺼져 있으면 클릭이 원문(글자 선택)으로 간다 */
 .ink-layer { position: absolute; inset: 0; z-index: 2; }
 .ink-layer svg { position: absolute; inset: 0; overflow: visible; }
+.ink-status { position: absolute; top: 6px; left: 50%; transform: translateX(-50%); z-index: 3; pointer-events: auto; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--color-state-weak, #c2410c); background: var(--color-surface, #fff); color: var(--color-state-weak, #c2410c); font-size: 12px; }
+.ink-status:disabled { cursor: default; }
 .ink-bar { display: flex; align-items: center; gap: 2px; margin-left: 10px; padding-left: 10px; border-left: 1px solid var(--syn-border); }
 .ink-tool { display: grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 8px; background: transparent; color: var(--syn-text-muted); cursor: pointer; }
 .ink-tool:hover:not(:disabled) { background: var(--syn-well); color: var(--syn-text); }
@@ -3491,3 +3495,70 @@ html { scrollbar-gutter: stable; }
 .insp-easy .src-page { margin-left: 4px; }
 .insp-general { margin-top: 10px; padding: 8px 10px; border: 1px dashed var(--syn-border); border-radius: 8px; color: var(--syn-text-muted); }
 .insp-general p { margin: 4px 0; }
+
+/* ===== 로그인·가입·이용 코드 화면 틀(app/(auth)) — 넓으면 왼쪽 판 + 오른쪽 요금제, 좁으면 위아래 ===== */
+.auth-shell {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 28px 24px 96px;
+}
+.auth-split {
+  display: grid;
+  gap: 40px;
+  align-items: start;
+}
+.auth-split .auth-card { width: 100%; }
+.auth-aside { padding-top: 8vh; animation: syn-card-in var(--syn-dur-slow) var(--syn-ease-spring) both; animation-delay: 80ms; }
+.auth-aside h2 { margin: 0 0 4px; font-size: 1.125rem; }
+.auth-aside > .hint { margin: 0 0 16px; }
+@media (min-width: 960px) {
+  .auth-split { grid-template-columns: 420px minmax(0, 1fr); }
+  .auth-split .auth-card { margin-left: 0; margin-right: 0; }
+}
+@media (max-width: 959px) {
+  .auth-aside { padding-top: 0; }
+}
+.access-code-input {
+  font-family: var(--syn-font-mono, ui-monospace, monospace);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  text-align: center;
+}
+.access-account {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  color: var(--syn-text-muted);
+  font-size: 13px;
+}
+.access-account button { margin-left: auto; }
+/* 개념 패널의 원문 쪽 — 근거가 있는 쪽을 칩으로(원자문서 목록 대신, DECISIONS 0054) */
+.insp-pages { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; }
+/* 처리 중 개념 지도가 찾은 개념 — 절마다 차례로 */
+.doc-progress-concepts { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0 0; }
+
+/* 노트북 커리큘럼(11-28 P0-1) — 장(자료) 접기·진행 막대. 색은 상태 관습색(익숙함 = 초록) */
+.nc { max-width: 820px; margin: 0 auto; padding: 16px 20px 40px; }
+.nc-head { display: flex; align-items: center; gap: 10px; padding: 4px 4px 14px; }
+.nc-bar { flex: 1; height: 6px; border-radius: 999px; background: var(--syn-well); overflow: hidden; }
+.nc-bar > i { display: block; height: 100%; background: var(--syn-state-mastered); border-radius: inherit; }
+.nc-bar.small { flex: none; width: 72px; height: 4px; }
+.nc-count { flex: none; font-size: 12px; color: var(--syn-text-muted); font-variant-numeric: tabular-nums; }
+.nc-chapters { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.nc-chapter { border: 1px solid var(--syn-border); border-radius: 12px; background: var(--syn-surface); }
+.nc-chapter-head { width: 100%; display: flex; align-items: center; gap: 8px; padding: 10px 12px; background: none; border: 0; text-align: left; color: var(--syn-text); cursor: pointer; }
+.nc-chapter-no { flex: none; font-size: 12px; color: var(--syn-text-muted); font-variant-numeric: tabular-nums; min-width: 32px; }
+.nc-chapter-title { flex: 1; min-width: 0; font-family: var(--syn-font-serif); font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nc-chip { flex: none; font-size: 11px; color: var(--syn-text-faint); font-variant-numeric: tabular-nums; }
+.nc-body { border-top: 1px solid var(--syn-border); padding: 4px 4px 10px; }
+.nc-body .lp { max-width: none; }
+.nc-support { margin: 0 16px; padding: 4px 8px; font-size: 12px; color: var(--syn-text-muted); background: none; border: 1px dashed var(--syn-border-strong); border-radius: 6px; cursor: pointer; }
+
+/* 모의고사 인쇄(P0-3) — 시험지만 찍는다 */
+@media print {
+  body * { visibility: hidden; }
+  .mock-exam, .mock-exam * { visibility: visible; }
+  .mock-exam { position: absolute; inset: 0 auto auto 0; width: 100%; }
+  .mock-noprint { display: none !important; }
+}

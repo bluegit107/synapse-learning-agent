@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.agents import assistant, run_log
-from app.agents.qa import NO_GROUNDING_MESSAGE
+from app.agents.assistant import NO_GROUNDING_MESSAGE
 from app.config import get_settings
 from app.core.cost import call_cost
 from app.core.llm import MockLLMProvider, Usage

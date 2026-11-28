@@ -18,14 +18,17 @@ from app.core.ontology import redundant_edges
 from app.schemas import SkeletonOut
 
 # 자료 유형(core/profiles.PROFILES) → S1이 무엇을 "개념"으로 볼지
+# 개념 뽑기 지시 — 키 = 공부 방식 또는 '공부 방식:하위 신호'(core/profiles, 11-28 v2). 문구는 옛 5종 그대로 옮겼다
+# (quantitative → procedure:math, engineering → procedure:code, theory → concept, history → memorize:era) — 재분류가 처리 품질을
+# 바꾸지 않게. memorize:terms(해부·약리처럼 용어·구조·분류를 외우는 자료)만 새로 — 아직 실제 자료로 재 보지 않았다
 PROFILE_MODULES: dict[str, str] = {
-    "quantitative": (
+    "procedure:math": (
         "자료 유형: 수리형. 개념 = 법칙·방정식·모형·방법·정리·성질(예: 무한 사각 우물, 노드 정리, 슈팅 방법). "
         "기호·변수(E, ψ, x0)는 개념이 아니라 그 개념의 별칭(aliases)이다. 미분·적분·계수·상수·축·단위처럼 문서가 "
         "가르치지 않고 쓰기만 하는 수학 도구는 background로 내린다. 관계: REQUIRES(유도에 필요), IS_A(특수한 경우), "
         "USED_FOR(방법 → 적용 대상), PART_OF."
     ),
-    "theory": (
+    "concept": (
         "자료 유형: 이론·개념형. 개념 = 기전·이론·분류·도구·정책·지표. 약어는 정식 이름의 별칭이다. "
         "일반 학술어(study, cells, patients, growth, countries)와 문서가 설명하지 않는 질환명·국가명은 개념이 아니다. "
         "보고서·전망 자료라면 개념 = 문서가 설명하는 **분석 개념·기전·정책 수단**(예: tariff pass-through, front-loading, "
@@ -33,14 +36,19 @@ PROFILE_MODULES: dict[str, str] = {
         "'… Impact')은 개념이 아니라 주제 제목이나 정의 속 내용이다. "
         "관계: CAUSES(원인 → 결과), IS_A, PART_OF, USED_FOR, CONTRADICTS(대조·상충)."
     ),
-    "engineering": (
+    "procedure:code": (
         "자료 유형: 공학·절차형. 개념 = 구성 요소·알고리즘·절차·자료구조. 코드 식별자·함수 이름은 그 개념의 별칭이다. "
         "언어 문법·일반 프로그래밍 용어는 background로 내린다. 관계: USED_FOR, SEQUENCE(절차 순서), PART_OF, REQUIRES."
     ),
-    "history": (
+    "memorize:era": (
         "자료 유형: 역사·지리형. 개념 = 사건(기간)·시대·인물·장소·제도(법전·문자 체계 등). 정의에 연대를 넣는다. "
         "cities·rulers·trade·people 같은 일반 명사는 문서가 엄밀히 새로 정의할 때만 개념이다. "
         "관계: SEQUENCE(시간 순서), CAUSES, LOCATED_IN(장소), PART_OF."
+    ),
+    "memorize:terms": (
+        "자료 유형: 암기형(용어·구조). 개념 = 해부 구조·기관·약물 계열·분류 단위·명명 규칙처럼 이름과 정의를 정확히 기억해야 하는 것. "
+        "한글 용어와 원어(라틴·영어)는 같은 개념의 이름과 별칭(aliases)이다. 쪽 머리글·그림 번호·'그림 참조' 같은 말은 개념이 아니다. "
+        "관계: PART_OF(구조의 부분), IS_A(분류), LOCATED_IN(위치), USED_FOR(약물 → 적응증·작용)."
     ),
     "language": (
         "자료 유형: 언어 습득형. 개념 = 학습자가 써야 할 표현(인사·요청 등, kind=expression)과 문형(문법 규칙, kind=pattern). "
@@ -50,29 +58,19 @@ PROFILE_MODULES: dict[str, str] = {
         "기능어는 개념이 아니다(background). 관계: REQUIRES, SEQUENCE, CONTRADICTS(바꿔 쓸 수 없는 대조)."
     ),
 }
-DEFAULT_PROFILE = "theory"
+DEFAULT_PROFILE = "concept"
 
-SYSTEM_PROMPT = """당신은 학습 자료 한 편을 처음부터 끝까지 읽고 "이 문서가 무엇을 가르치는가"의 골격을 세우는 도구입니다.
-입력은 저자 목차와, 문서를 개념 단위로 나눈 원자문서 목록([A번호] p.쪽 제목 — 앞부분)입니다. 규칙:
 
-1. 핵심은 빈도가 아니라 교수 구조로 정합니다: 목차·정의·유도·학습 목표에서 다루는 것이 핵심입니다. 자주 나오기만 하는 말은 개념이 아닙니다.
-2. topics는 **3~7개(절대 7개를 넘지 않음)**, 가르치는 순서대로. 저자 목차의 절이 7개보다 많으면 이어지는 절을 큰 단위로 묶습니다
-   (예: 강의 하나 = 주제 하나). 대응하는 저자 목차 제목이 있으면 author_heading에 그대로 씁니다. 문서 끝까지 빠짐없이 덮어야 합니다.
-3. 주제마다 concepts는 최대 7개. 문서 전체 개수는 입력 끝의 '분량 기준'을 넘지 않습니다 — 짧은 문서를 억지로 채우지 않습니다. 문서가 실제로 정의·설명·유도하는 것만 넣습니다. 참고문헌·저자·그림 번호·표 번호는 넣지 않습니다.
-   name은 교과서 색인에 실릴 **2~6단어의 용어(명사구)**입니다. 성질·명제·결론("X는 Y이다", "Impossibility of …", "… vanishing at …")은
-   이름이 아니라 그 성질을 가진 개념의 definition에 넣습니다.
-4. 같은 개념의 표기 변형·약어·기호는 하나의 개념으로 묶고 aliases에 넣습니다(예: "energy E", "total energy" → 하나).
-5. name은 문서 언어 그대로 씁니다(번역하지 않습니다). 원문에 실제로 나오는 표기를 쓰세요 — 코드가 원자문서 본문에서 그 이름을 찾습니다.
-6. definition은 그 개념을 처음 배우는 사람에게 주는 한 문장 정의입니다(문서 언어). 원문 근거로 확인할 수 있는 내용만 씁니다.
-7. evidence에는 그 개념을 정의·설명하는 원자문서 번호(A12 → 12)를 1~3개 넣습니다. 목록에 없는 번호를 지어내지 마세요.
-8. importance: 그 문서의 학습 목표에 해당하면 core, 핵심을 이해하는 데 필요한 보조 개념이면 support.
-9. background에는 문서가 가정하지만 가르치지 않는 선수 지식을 넣습니다(노드로 만들지 않습니다).
-10. summary는 이 문서가 가르치는 것을 한 문장으로(문서 언어).
-11. 같은 개념을 두 주제에 반복하지 마세요. 가장 먼저 가르치는 주제에 한 번만 둡니다.
-12. **모든 출력(summary·topics.title·name·definition)은 문서 언어로 씁니다.** 이 지시문이 한국어여도 영어 문서면 영어로 —
-   정의 문장은 원자문서와 대조하는 인용 검증을 거치므로 번역하면 검증이 무너집니다.
-"""
-
+def profile_module_key(profile: str | None, signals: dict | None) -> str:
+    """공부 방식 + 저장된 신호 → PROFILE_MODULES 키. 모르는 값은 기본(이해형)."""
+    from app.core.profiles import LEGACY, variant_of
+    if profile in LEGACY:                      # 0038 이전 이름이 남아 있으면
+        profile, v = LEGACY[profile]
+        if v:
+            return f"{profile}:{v}"
+    v = variant_of(profile, signals)
+    key = f"{profile}:{v}" if v else (profile or DEFAULT_PROFILE)
+    return key if key in PROFILE_MODULES else DEFAULT_PROFILE
 
 @dataclass(frozen=True)
 class OutlineItem:
@@ -91,11 +89,6 @@ class AtomItem:
     function_tag: str | None = None   # 분해 때 붙인 기능 태그(definition 등) — 근거 원자문서 고르기에 쓴다
 
 
-def _snippet(text: str, n: int) -> str:
-    s = re.sub(r"\s+", " ", text).strip()
-    return s if len(s) <= n else s[:n].rstrip() + "…"
-
-
 def concept_budget(n_atoms: int) -> tuple[int, int]:
     """문서 분량에 따른 핵심 개념 수(아래, 위). 개념 수는 글 길이보다 천천히 는다(어휘 증가의 Heaps 법칙, β≈0.5) —
     위 = 2.5·√원자문서 수(3~40, 원자문서 수 이하). 예시 문서에 맞춘 고정 숫자가 아니다(2026-10-09: 짧은 메모는 원자마다 노드가 됐고,
@@ -105,30 +98,6 @@ def concept_budget(n_atoms: int) -> tuple[int, int]:
 
 
 LANG_NAMES = {"en": "English", "ko": "한국어", "es": "Español", "de": "Deutsch", "fr": "Français", "ja": "日本語", "zh": "中文"}
-
-
-def build_user_prompt(filename: str, profile: str | None, outline: list[OutlineItem], atoms: list[AtomItem],
-                      *, lang: str | None = None, max_chars: int = 60_000, brief: str = "") -> str:
-    """입력이 max_chars(≈ 토큰 × 3.5)를 넘으면 원자문서 앞부분을 줄여 맞춘다 — 제목은 끝까지 남긴다.
-    lang: 문서 언어 코드(SourceDocument.lang). 언어 습득형은 name만 학습 대상 언어, 나머지는 문서 언어."""
-    module = PROFILE_MODULES.get(profile or "", PROFILE_MODULES[DEFAULT_PROFILE])
-    toc = "\n".join(f"{'  ' * max(0, it.level - 1)}- {it.title}" + (f" (p.{it.page})" if it.page else "")
-                    for it in outline) or "(저자 목차 없음 — 원자문서 제목의 흐름으로 판단하세요)"
-    head = f"문서: {filename}\n{module}\n\n## 저자 목차\n{toc}\n\n## 원자문서 목록\n"
-    # decompose와 같은 이유(규칙만으로는 번역이 새어 나온다 — 2026-10-09 실측: 영어 문서 정의 32/32가 한국어): 출력 언어를 못박는다
-    name = LANG_NAMES.get(lang or "")
-    fields = "summary·title·definition" if profile == "language" else "summary·title·name·definition"
-    extra = " (name은 학습 대상 언어 표현 그대로)" if profile == "language" else ""
-    line = f"\n출력 언어: {name} — {fields}을 모두 {name}로 쓰세요(번역 금지){extra}." if name and lang != "ko" else ""
-    lo, hi = concept_budget(len(atoms))
-    tail = f"\n{line}\n분량 기준: 원자문서 {len(atoms)}개 → 핵심 개념 {lo}~{hi}개(넘지 않음).\n위 문서의 학습 골격을 JSON으로 만드세요.{brief}"
-    for n in (220, 160, 110, 70, 40, 0):
-        lines = [f"[A{a.idx}]" + (f" p.{a.page}" if a.page else "") + f" {a.title}" + (f" — {_snippet(a.body, n)}" if n else "")
-                 for a in atoms]
-        body = "\n".join(lines)
-        if len(head) + len(body) + len(tail) <= max_chars or n == 0:
-            return head + body + tail
-    return head + tail  # 도달하지 않음
 
 
 # --- S2 근거 검증 ---------------------------------------------------------------------------------

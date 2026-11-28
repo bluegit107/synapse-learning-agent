@@ -36,6 +36,7 @@ export function RecorderPip() {
 
   if (r.status === "idle") return null;
   const recording = r.status === "recording";
+  const ended = !!r.replay?.ended;
 
   const onDown = (e: React.PointerEvent) => {
     if ((e.target as HTMLElement).closest("button,a")) return;
@@ -74,7 +75,7 @@ export function RecorderPip() {
       style={pos ? { left: pos.x, top: pos.y } : { left: 16, bottom: 16 }}
       className="fixed z-50 flex touch-none select-none items-center gap-2 rounded-full border border-line-strong bg-surface py-1.5 pr-1.5 pl-3 text-meta text-ink shadow-[0_8px_24px_rgb(0_0_0/0.12)]"
     >
-      <span className={cn("size-2.5 rounded-full bg-state-weak", recording && "animate-pulse")} aria-hidden />
+      <span className={cn("size-2.5 rounded-full", ended ? "bg-ink-faint" : "bg-state-weak", recording && "animate-pulse")} aria-hidden />
       {r.status === "error" ? (
         <span className="text-state-weak">
           {r.error === "NotAllowedError" ? t("마이크 권한이 필요해요") : r.error === "mic-ended" ? t("녹음이 멈췄어요") : t("마이크를 쓸 수 없어요")}
@@ -86,7 +87,19 @@ export function RecorderPip() {
               className="max-w-36 truncate text-ink-muted hover:text-ink">{r.notebookName}</button>
           )}
           <span className="font-medium tabular-nums">{r.status === "starting" ? "··:··" : formatClock(r.elapsedMs)}</span>
-          {r.replay && <span className="rounded-sm bg-sunken px-1.5 text-micro text-ink-muted" title={t("가져온 전사를 재생 중")}>×{r.replay.speed}</span>}
+          {r.replay && (ended
+            ? <span className="rounded-sm bg-sunken px-1.5 text-micro text-ink-muted">{t("재생 끝")}</span>
+            : <span className="rounded-sm bg-sunken px-1.5 text-micro text-ink-muted" title={t("가져온 전사를 재생 중")}>×{r.replay.speed}</span>)}
+          {r.muted && (
+            <span className="text-micro text-state-weak" role="status" title={t("화면이 꺼졌거나 다른 앱이 마이크를 쓰는 중이에요. 이 동안은 녹음되지 않아요.")}>
+              {t("마이크 끊김")}
+            </span>
+          )}
+          {!mini && r.dropped > 0 && (
+            <span className="text-micro text-state-weak" title={t("서버가 받지 않은 조각 {n}개 — 그 부분은 전사되지 않았어요", { n: r.dropped })}>
+              <Icon name="alert" size={12} /> {r.dropped}
+            </span>
+          )}
           {!mini && !r.replay && (
             <span className="flex h-4 items-center gap-[2px]" aria-hidden>
               {levels.map((v, i) => (
@@ -102,7 +115,7 @@ export function RecorderPip() {
         </>
       )}
       <span className="flex items-center">
-        {r.status !== "error" && (
+        {r.status !== "error" && !ended && (
           <button type="button" onClick={recording ? r.pause : r.resume} aria-label={recording ? t("일시정지") : t("다시 녹음")}
             className="grid size-8 place-items-center rounded-full text-ink-muted hover:bg-sunken hover:text-ink">
             <Icon name={recording ? "pause" : "mic"} size={16} />

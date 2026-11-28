@@ -6,8 +6,8 @@
 from __future__ import annotations
 
 import datetime as _dt
-from datetime import datetime
-from typing import Annotated, Literal
+from datetime import date, datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, EmailStr, Field, field_validator
@@ -26,6 +26,7 @@ class RegisterRequest(BaseModel):
     email: EmailStr
     password: str = Field(min_length=8, max_length=128)
     display_name: str | None = Field(default=None, max_length=100)
+    access_code: str | None = Field(default=None, max_length=64)   # 있으면 가입과 함께 등록(틀리면 가입도 안 한다)
 
 
 class LoginRequest(BaseModel):
@@ -39,15 +40,36 @@ class TokenResponse(BaseModel):
     token_type: str = "bearer"
 
 
+class AccessOut(BaseModel):
+    """이용 권한(alembic 0030). required=False면 게이트가 꺼진 환경(개발) — active는 언제나 True."""
+    required: bool
+    active: bool
+    plan: str | None = None
+    expires_at: datetime | None = None
+
+
+class AccessRedeemIn(BaseModel):
+    code: str = Field(min_length=1, max_length=64)
+
+
 class UserOut(BaseModel):
     id: UUID
     email: str
     display_name: str | None = None
     locale: Literal["ko", "en"] = "ko"   # 화면 언어 — 프로필에서 바꾼다
+    access: AccessOut
+    requested_plan: Literal["beta", "plus", "pro"] | None = None   # 고른 요금제(결제 전 관심 표시)
+    is_admin: bool = False   # 관리 화면 링크를 보일지(ADMIN_EMAILS)
+
+
+class AccountDeleteIn(BaseModel):
+    """계정 삭제 확인 — 실수로 지우지 않게 자기 이메일을 그대로 다시 쓴다."""
+    confirm_email: str = Field(min_length=3, max_length=320)
 
 
 class SettingsPatch(BaseModel):
     locale: Literal["ko", "en"] | None = None
+    requested_plan: Literal["beta", "plus", "pro"] | None = None
 
 
 class AuthProvidersOut(BaseModel):
@@ -55,6 +77,7 @@ class AuthProvidersOut(BaseModel):
     google: bool
     password: bool
     registration: bool = True   # False면 회원가입 링크를 숨긴다(공개 시연 — 이미 있는 계정만)
+    access_codes: bool = False  # True면 가입 뒤 이용 코드를 등록해야 기능을 쓴다 — 로그인 화면이 미리 알린다
 
 
 class ConsentIn(BaseModel):
@@ -73,16 +96,6 @@ class ConsentOut(BaseModel):
 
 
 # --- LLM 구조화 출력 계약 --------------------------------------------------
-class ClaimOut(BaseModel):
-    """생성 응답의 최소 단위. 자유 텍스트 응답은 파싱 단계에서 거부한다."""
-    text: str
-    source_ids: list[UUID] = Field(min_length=1)  # 빈 인용을 스키마 레벨에서 차단
-
-
-class AnswerOut(BaseModel):
-    claims: list[ClaimOut]
-
-
 class AtomicOut(BaseModel):
     """원자 분해 1건. order_in_source는 여기 없다 — 배열 순서 자체가 순서이므로 LLM에게
     별도 정수를 맞춰 채우게 하면 배열 순서와 어긋날 여지만 생긴다. 순서는 코드가 매긴다."""
@@ -90,25 +103,6 @@ class AtomicOut(BaseModel):
     body_md: str
     tag_candidates: list[str] = []
     function_tag: FunctionTag = "fact"
-
-
-class AtomicDecomposeOut(BaseModel):
-    """원자 분해 구조화 출력 스키마. 최상위가 object여야 하는 strict 모드 제약 때문에 배열을 감싼다."""
-    atoms: list[AtomicOut]
-
-
-class PairJudgementOut(BaseModel):
-    """승격 개념 쌍 하나의 관계 판정(4단계). 이름을 쓰지 않고 번호로만 답한다 — 코드가 준 쌍 밖의
-    개념을 LLM이 지어낼 수 없다. subject는 "A" 또는 "B"(쌍에서 먼저 소개된 쪽이 A)."""
-    pair: int
-    predicate: Predicate | Literal["NONE"]
-    confidence: float = Field(ge=0.0, le=1.0)
-    subject: Literal["A", "B"] = "B"            # 선택 필드는 뒤로 — 필수 필드가 잘리지 않게(test_llm_schema_order)
-    evidence: int | None = None      # 근거로 쓴 [E번호]. 쌍에 붙은 근거 밖이면 코드가 첫 근거로 바꾼다
-
-
-class RelationBatchOut(BaseModel):
-    judgements: list[PairJudgementOut] = []
 
 
 class MergeVerdictOut(BaseModel):
@@ -194,15 +188,21 @@ class UploadResponse(BaseModel):
 
 
 class SourceProgressOut(BaseModel):
-    """단계별 진행. stage: structure(구조 확인됨) → concepts(핵심 개념 추출 중) → relations(관계·카드 생성 중) → done."""
+    """단계별 진행. stage: structure(구조 확인됨) → concepts(원문 나누는 중) → relations(개념 지도·카드 만드는 중) → done."""
     stage: str | None = None
     chunks_total: int = 0
     chunks_done: int = 0
     concepts: int = 0
-    relation_batches_total: int = 0
-    relation_batches_done: int = 0
+    map_done: bool = False          # 개념 지도(학습 구조)를 반영했다 — 그 뒤로 카드 수(cards_total)가 정해진다
     cards_total: int = 0
     cards_done: int = 0
+    sections_total: int = 0         # 개념 지도 절 수 — 절이 끝날 때마다 sections_done·concepts_found·recent_concepts가 는다
+    sections_done: int = 0
+    concepts_found: int = 0
+    recent_concepts: list[str] = []
+    enrich: str | None = None       # 'ready' 뒤 카드·설명 채우기(DECISIONS 0054): running | done | stopped
+    explain_total: int = 0
+    explain_done: int = 0
     spent_usd: float = 0.0          # 처리 중 실제 누적 비용(llm_calls 토큰 × 단가) — 런타임 상한 기준
     pages_total: int = 0            # 쪽 비전 전사 대상 쪽 수(쪽 진단, 못 읽는 설정이면 0) — 2단계 ①
     pages_done: int = 0
@@ -224,12 +224,11 @@ class SourceDocumentOut(BaseModel):
     estimate: dict | None = None          # 과금 전 비용 추정 — 추정치이지 청구 금액이 아니다
     warning: str | None = None            # scanned_suspect 등. awaiting_confirmation과 함께 온다
     section_count: int = 0
-    promotion_threshold: int | None = None
     # --- 2026-10-03 추가(삭제 아님) — 원문 뷰어 ---
     file_type: str | None = None          # pdf면 PDF 뷰어, 그 외는 텍스트 뷰어
     page_count: int | None = None
     # --- 2026-10-08 추가 — 자료 유형(학습 도메인 프로필) ---
-    profile: str | None = None            # theory|engineering|quantitative|history|language
+    profile: str | None = None            # 공부 방식 concept|procedure|memorize|language(core/profiles v2)
     profile_confidence: float | None = None
     profile_source: str | None = None     # auto|user
     doc_profile: dict | None = None       # 문서 프로필: field·level·audience·persona·goals·glossary
@@ -284,26 +283,6 @@ class DocumentStructureOut(BaseModel):
     sections: list[SectionNodeOut] = []
 
 
-class ConfirmRequest(BaseModel):
-    """과금 전 확인. 승격 임계치를 바꾸거나 핵심 개념을 수동 지정할 수 있다."""
-    promotion_threshold: int | None = Field(default=None, ge=1, le=100)
-    pinned_concepts: list[Annotated[str, Field(max_length=200)]] = Field(default=[], max_length=200)
-
-
-class ConceptCandidateOut(BaseModel):
-    norm_key: str
-    display: str
-    doc_freq: int
-    in_heading: bool
-    promoted: bool
-    promoted_reason: str | None = None
-    pinned: bool = False
-
-
-class PromoteRequest(BaseModel):
-    norm_key: str = Field(min_length=1, max_length=200)
-
-
 class RelationReviewOut(BaseModel):
     """PART_OF 방향 검증 큐 — 제목 계층이 반대 방향을 시사한 관계."""
     id: UUID
@@ -320,42 +299,13 @@ class RelationResolveRequest(BaseModel):
     action: Literal["keep", "flip", "delete"]
 
 
-class AtomicSummaryOut(BaseModel):
+class AtomicLocationOut(BaseModel):
+    """원자문서가 원문 어디인지(DECISIONS 0054 — 원자문서는 화면에 보이지 않는 내부 색인). 옛 주소 /open?atom=을 노트북 원문 쪽으로 옮길 때만 쓴다."""
     id: UUID
     title: str
-    body_md: str
-    order_in_source: int
-    tags: list[str] = []
-    page: int | None = None               # 원문 쪽(1-기준)
-
-
-class AtomicEntityOut(BaseModel):
-    id: UUID
-    name: str
-    entity_type: EntityType
-
-
-class AtomicCardOut(BaseModel):
-    id: UUID
-    card_type: CardType
-    question: str
-    due: datetime
-    state: str
-
-
-class AtomicDetailOut(BaseModel):
-    id: UUID
-    title: str
-    body_md: str
-    tags: list[str] = []
-    entities: list[AtomicEntityOut] = []
-    cards: list[AtomicCardOut] = []
-    # --- 2026-09-26 추가(삭제 아님) — 인용 클릭 → 원문 위치·그래프로 이어지게(핵심 루프) ---
-    source_id: UUID | None = None
+    source_id: UUID
     source_filename: str | None = None
-    section_path: list[str] = []          # 원문 목차 경로. 이전 파이프라인 원자문서는 빈 목록
-    # --- 2026-10-03 추가 — "원문에서 보기": 쪽(1-기준)과 하이라이트용 원문 조각 ---
-    page: int | None = None
+    page: int | None = None               # 원문 쪽(1-기준)
     anchor_text: str | None = None
 
 
@@ -370,18 +320,6 @@ class IngestionSummary(BaseModel):
     error: str | None = None
 
 
-class QARequest(BaseModel):
-    # 학습 도우미(AssistantRequest)와 같은 한도 — 예전엔 제한이 없어 수 MB 질문이 임베딩·검색·LLM으로 그대로 갔다(코드 리뷰 2026-10-12)
-    question: str = Field(min_length=1, max_length=2000)
-    top_k: int = Field(default=8, ge=1, le=20)
-
-
-class QAClaimOut(BaseModel):
-    """검증을 통과한 문장 하나와 그 근거(QAResponse.sources의 번호로 표시한다)."""
-    text: str
-    source_ids: list[UUID]
-
-
 class QASourceOut(BaseModel):
     """인용된 원자문서 — 번호는 sources 배열 순서(첫 인용 순) + 1."""
     id: UUID
@@ -393,16 +331,6 @@ class QASourceOut(BaseModel):
     page: int | None = None          # 원문 쪽(1-기준) — "p.12" → 원문 뷰어
     anchor_text: str | None = None
     page_end: int | None = None      # 원문에서 찾을 쪽 범위의 끝(1-기준). 뷰어가 page에서 못 찾으면 여기까지 찾는다
-
-
-class QAResponse(BaseModel):
-    answer: str                      # 검증 통과 문장만 이어붙인 결과
-    citations: list[UUID]            # 실제로 사용된 근거
-    rejected_count: int              # 근거 부족으로 제거된 문장 수 (0이 아니면 UI에 표시)
-    grounded: bool                   # False면 "근거를 찾지 못했습니다"
-    # --- 추가(문장별 인용 번호, 삭제 아님) ---
-    claims: list[QAClaimOut] = []
-    sources: list[QASourceOut] = []
 
 
 # --- 학습 도우미 에이전트 — 도구를 골라 부르고, 작성·검증을 거쳐 답한다 --------------------------
@@ -491,6 +419,9 @@ class AssistantResponse(BaseModel):
     web_sources: list[WebSourceOut] = []
     # 로비 도우미가 개념·자료 내용 질문을 노트북으로 넘길 때(로비는 원문을 보지 않는다) — 화면이 '그 노트북에서 묻기' 버튼으로
     notebook_suggestion: NotebookSuggestionOut | None = None
+    # 이번 창의 판단 모델 질문을 다 써서 가벼운 모델로 답했다 — 화면이 답 위에 한 줄로 알리고 초기화 시각을 보인다
+    light_model: bool = False
+    light_resets_at: datetime | None = None
 
 
 class NotebookSuggestionOut(BaseModel):
@@ -642,9 +573,13 @@ class CardDue(BaseModel):
     # 평가 버튼별 다음 간격(초). fsrs 라이브러리로 미리 계산한 값 — 저장하지 않는다
     intervals: dict[int, int] = {}
     context: str | None = None           # 원자문서 제목 — 카드 하단 맥락 표시
-    atomic_id: UUID | None = None        # "근거 문서 보기" 링크
+    # "근거 보기" — 노트북(collection_id)에서 원본 문서(source_id)의 그 쪽(page, 1-기준)을 연다. 노트북 밖 자료면 collection_id 없음
+    source_id: UUID | None = None
+    page: int | None = None
+    collection_id: UUID | None = None
     # 표시용 기계번역(미검증). UI는 "기계번역, 미검증"을 함께 표시해야 한다
     display_translation: dict | None = None
+    feedback: Literal["up", "down"] | None = None   # 이 카드에 남긴 👍/👎
 
 
 # --- 노드군 진단 (킬러 기능) -----------------------------------
@@ -715,6 +650,21 @@ class DocumentReviewStatsOut(CardBucketsOut):
     collection_id: UUID | None = None
     reviews: int = 0
     correct: int = 0
+    # 카드 품질 측정값 — 처음 푼 판단의 정답(평가 3·4) 수, 👍/👎 수, 👎 이유별 수
+    first_tries: int = 0
+    first_correct: int = 0
+    thumbs_up: int = 0
+    thumbs_down: int = 0
+    down_reasons: dict[str, int] = {}
+
+
+FeedbackReason = Literal["too_easy", "too_hard", "ambiguous", "off_material"]
+
+
+class CardFeedbackIn(BaseModel):
+    """카드 👍/👎 — vote 없음(null)이면 지운다. reason은 👎일 때만."""
+    vote: Literal["up", "down"] | None = None
+    reason: FeedbackReason | None = None
 
 
 class MissedConceptOut(BaseModel):
@@ -771,7 +721,6 @@ class GraphNode(BaseModel):
     # --- 2026-10-07 추가(그래프 품질 디버깅, 삭제 아님) — 측정값만, 판정은 화면의 임계값 ---
     mention_count: int = 0                   # 이 개념을 언급한 원자문서 수
     doc_count: int = 0                       # 이 개념이 나온 원본 문서 수
-    promoted_reason: str | None = None       # frequency|heading|user (승격 게이트)
     code_like: bool = False                  # 코드 식별자처럼 생긴 이름(core/node_quality)
 
 
@@ -1024,7 +973,7 @@ class LearningAssistOut(BaseModel):
 # --- 원문 뷰어·문서별 학습 지도 ---------------------------------------------
 
 class ProfileRequest(BaseModel):
-    profile: Literal["theory", "engineering", "quantitative", "history", "language"]
+    profile: Literal["concept", "procedure", "memorize", "language"]
 
 
 class DocumentTextOut(BaseModel):
@@ -1099,6 +1048,18 @@ class DocumentMapOut(BaseModel):
     mode: str = "concepts"
     workflow: str | None = None           # 자료 유형으로 라우터가 고를 워크플로(아직 처리 전이어도 표시)
     expressions: list[MapExpressionUnitOut] = []
+
+
+class CurriculumChapterOut(BaseModel):
+    """노트북 커리큘럼의 장 하나 = 자료 하나(주차·끌어 정한 순서대로). map은 그 자료의 학습 지도 그대로(단원 → 개념)."""
+    week: int | None = None
+    map: DocumentMapOut
+
+
+class NotebookCurriculumOut(BaseModel):
+    """노트북 전체 커리큘럼(11-28, 최종 개선 P0-1) — 그래프 대신 처음 보는 화면. 같은 개념이 앞 장에 나왔으면 화면이 '앞에서' 표시."""
+    collection_id: UUID
+    chapters: list[CurriculumChapterOut] = []
 
 
 class ConceptReviewEditRequest(BaseModel):
@@ -1197,6 +1158,8 @@ class SegmentOut(BaseModel):
     t_end_ms: int
     text: str
     page: int | None = None
+    source_id: UUID | None = None      # 이 조각이 가리키는 자료(0031)
+    page_by: str | None = None         # speech(말로 찾은 쪽) · view(보던 쪽)
 
 
 class RecordingOut(BaseModel):
@@ -1252,6 +1215,7 @@ class PageNoteOut(BaseModel):
     recording_id: UUID | None = None
     t_ms: int | None = None
     quote: str | None = None          # 도우미 메모가 근거로 삼은 녹음 말(저장하지 않음) — 화면이 이 말과 겹치는 슬라이드 줄 옆에 붙인다
+    anchor: str | None = None         # 도우미 메모가 가리킨 슬라이드 줄(저장하지 않음, 슬라이드에 있는 것만) — quote보다 먼저 쓴다
 
 
 class NoteSuggestIn(BaseModel):
@@ -1273,6 +1237,7 @@ class LectureNoteOut(BaseModel):
     """녹음 최근 내용 → 지금 보는 쪽에 붙일 메모(LLM 구조화 출력). quote = 녹음에서 그대로 가져온 말."""
     note: str
     quote: str = ""
+    anchor: str = ""                  # 메모가 가리키는 지금 쪽 슬라이드 줄(그대로) — 화면이 그 줄 옆에 붙인다. 없으면 빈칸
 
 
 class DocumentWeekIn(BaseModel):
@@ -1291,6 +1256,20 @@ class ExplainSentenceGen(BaseModel):
 
 class ConceptExplainGen(BaseModel):
     sentences: list[ExplainSentenceGen]
+
+
+class ConceptCardGen(BaseModel):
+    """LLM 구조화 출력 — 개념 하나를 묻는 카드 한 장(DECISIONS 0054). ref = 답의 근거 E번호(먼저 고른다)."""
+    type: CardType
+    ref: int
+    question: str
+    answer: str
+    distractors: list[str] | None = None
+    translation: CardTranslationOut | None = None   # 요청했을 때만(원문 언어 ≠ 표시 언어)
+
+
+class ConceptCardsGen(BaseModel):
+    cards: list[ConceptCardGen]
 
 
 class ExplainSentenceOut(BaseModel):
@@ -1319,6 +1298,202 @@ class QuizGenItem(BaseModel):
 
 class QuizGenOut(BaseModel):
     items: list[QuizGenItem]
+
+
+class ExamStyleGen(BaseModel):
+    """LLM 구조화 출력 — 족보·출제 경향 메모에서 읽은 시험 스타일(P0-3). 비율은 %(합 100), 없는 유형은 0."""
+    mcq: int = Field(ge=0, le=100)
+    short: int = Field(ge=0, le=100)
+    essay: int = Field(ge=0, le=100)
+    difficulty: Literal["easy", "medium", "hard"] = "medium"
+    tips: list[str] = []          # 출제 스타일 특징(문장, 최대 4) — 문제를 만들 때 그대로 지시로 쓴다
+    emphasis: list[str] = []      # 자주 나온 주제 낱말(최대 6) — 그 내용의 원문 조각을 먼저 고른다
+
+
+class MockItemGen(BaseModel):
+    """LLM 구조화 출력 — 모의고사 문항 하나. 풀이(explanation)를 먼저 써서 정답을 확정한다."""
+    explanation: str
+    kind: Literal["mcq", "short", "essay"]
+    question: str
+    choices: list[str] = []       # mcq만 4개
+    answer_index: int = -1        # mcq만
+    answer: str = ""              # short = 정답 낱말·짧은 구, essay = 모범답안
+    accept: list[str] = []        # short — 함께 인정할 표기(영문·약어 등)
+    rubric: list[str] = []        # essay — 채점 기준 2~5개
+    ref: str
+
+
+class MockGenOut(BaseModel):
+    items: list[MockItemGen]
+
+
+class MockExamItemOut(BaseModel):
+    id: UUID
+    kind: str
+    question: str
+    choices: list[str] = []
+    answer_index: int | None = None
+    answer: str = ""
+    accept: list[str] = []
+    rubric: list[str] = []
+    explanation: str = ""
+    source_id: UUID | None = None
+    page: int | None = None
+    entity_ids: list[UUID] = []   # 이 문항의 근거 원자문서가 다루는 개념 — 틀리면 그 개념 카드로 복습
+
+
+class MockExamOut(BaseModel):
+    id: UUID
+    collection_id: UUID | None
+    title: str
+    style: dict
+    hint: str | None = None
+    from_past: bool = False
+    time_limit_min: int | None = None
+    created_at: datetime
+    n: int
+    attempts: int = 0
+    last_score: float | None = None
+    items: list[MockExamItemOut] | None = None
+
+
+class MockAnswerIn(BaseModel):
+    item_id: UUID
+    choice: int | None = None                       # mcq — -1 = 모르겠음
+    text: str | None = Field(default=None, max_length=4000)   # short·essay
+    self_score: float | None = Field(default=None, ge=0, le=1)   # 스스로 채점(서술형 기준 충족 비율, 단답 '맞게 봄')
+
+
+class MockAttemptIn(BaseModel):
+    answers: list[MockAnswerIn] = Field(min_length=1, max_length=60)
+
+
+class MockAnswerResult(BaseModel):
+    item_id: UUID
+    score: float                  # 0~1
+    auto: bool                    # 코드가 채점했나(객관식·단답 일치) — 아니면 스스로 채점
+
+
+class MockAttemptOut(BaseModel):
+    score: float
+    total: int
+    results: list[MockAnswerResult]
+
+
+class ClassSlotIn(BaseModel):
+    collection_id: UUID
+    weekday: int = Field(ge=0, le=6)          # 0 = 월요일
+    start: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    end: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+
+
+class ClassSlotOut(BaseModel):
+    id: UUID
+    collection_id: UUID
+    weekday: int
+    start: str
+    end: str
+
+
+StudioDocKind = Literal["guide", "briefing", "infographic", "audio", "video"]
+
+
+class StudioLineGen(BaseModel):
+    """LLM 구조화 출력 — 한 줄. refs = 근거 조각 번호(S1…). label = 용어·질문 같은 머리말, speaker = 오디오 진행자(A|B)."""
+    text: str
+    refs: list[str] = []
+    label: str | None = None
+    speaker: str | None = None
+
+
+class StudioSectionGen(BaseModel):
+    heading: str
+    lines: list[StudioLineGen]
+
+
+class StudioGen(BaseModel):
+    title: str
+    sections: list[StudioSectionGen]
+
+
+class StudioDocIn(BaseModel):
+    collection_id: UUID
+    kind: StudioDocKind
+
+
+class StudioLineOut(BaseModel):
+    text: str
+    label: str | None = None
+    speaker: str | None = None
+    source_id: UUID | None = None
+    page: int | None = None
+
+
+class StudioSectionOut(BaseModel):
+    heading: str
+    lines: list[StudioLineOut]
+
+
+class StudioDocOut(BaseModel):
+    id: UUID
+    collection_id: UUID
+    kind: str
+    title: str
+    created_at: datetime
+    dropped: int = 0              # 인용 검증에서 빠진 문장 수(측정, 숨기지 않는다)
+    sections: list[StudioSectionOut] | None = None
+
+
+class AdminUsersOut(BaseModel):
+    total: int
+    new_7d: int
+    active_7d: int
+    with_access: int
+
+
+class AdminCodesOut(BaseModel):
+    issued: int
+    used: int
+    revoked: int
+
+
+class AdminCostRow(BaseModel):
+    key: str
+    usd: float
+    calls: int
+
+
+class AdminDayOut(BaseModel):
+    day: date
+    usd: float
+
+
+class AdminFailureOut(BaseModel):
+    at: datetime
+    agent: str
+    purpose: str
+    error: str
+
+
+class AdminOverviewOut(BaseModel):
+    """관리 화면(-8, 읽기 전용). 이메일은 가린다(앞 2자 + 도메인). 문서 이름·질문 글은 보이지 않는다."""
+    generated_at: datetime
+    environment: str
+    llm_provider: str
+    models: dict[str, str]
+    users: AdminUsersOut
+    codes: AdminCodesOut
+    cost_today: float
+    cost_7d: float
+    cost_30d: float
+    daily_cap: float
+    by_agent_today: list[AdminCostRow]
+    days: list[AdminDayOut]
+    top_users_7d: list[AdminCostRow]
+    llm_failed_24h: int
+    runs_failed_24h: int
+    docs_failed_7d: int
+    recent_failures: list[AdminFailureOut]
 
 
 class QuizIn(BaseModel):
@@ -1376,6 +1551,8 @@ class UsageLimitsOut(BaseModel):
     blocked: bool
     unit_pct: dict[str, float] = Field(default_factory=dict)   # 작업 1단위가 5시간 창의 몇 %인지(예: quiz_item)
     window_usd: float = 0.0          # 창 한도(문서 처리 확인 창이 '이 자료 ≈ 5시간 사용량의 n%'를 셈)
+    judge_questions_used: int = 0    # 이번 5시간 창에서 판단 모델로 답한 질문 수
+    judge_questions_cap: int = 0     # 그 상한(0 = 상한 없음) — 넘으면 가벼운 모델로 답한다
 
 
 # --- 수업 정보(alembic 0026) — 과제·시험·공지·팁·일정 변경, 개념 설명과 따로 -----------------------------------
@@ -1396,6 +1573,15 @@ class CourseItemsOut(BaseModel):
     items: list[CourseItemDraft]
 
 
+class CourseMentionOut(BaseModel):
+    """수업 정보가 언급된 한 번 — 녹음의 그 시각·그때 보던 쪽. 2026-11-17 전에 고쳐진 항목의 옛 언급은 녹음 위치가 없다"""
+    recording_id: UUID | None = None
+    t_ms: int | None = None
+    page: int | None = None
+    said_on: _dt.date | None = None
+    quote: str = ""
+
+
 class CourseItemOut(BaseModel):
     id: UUID
     collection_id: UUID
@@ -1411,3 +1597,4 @@ class CourseItemOut(BaseModel):
     page: int | None = None
     said_on: _dt.date | None = None
     updates: int = 0                 # 같은 항목이 다시 언급돼 고쳐진 횟수(history 길이)
+    mentions: list[CourseMentionOut] = []   # 언급된 때마다(오래된 것부터, 마지막 = 지금 내용의 근거)

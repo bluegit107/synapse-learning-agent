@@ -18,42 +18,58 @@ SPARSE_TOP_K = 50
 GRAPH_TOP_K = 50
 GRAPH_MAX_DEPTH = 2  # 토큰 예산 — 2-hop 이상은 노이즈가 더 늘어난다
 
+# 노트북 범위(collection_id) — 채널마다 같은 조건. 예전에는 사용자 전체에서 상위 N개를 뽑은 뒤 노트북으로 걸러,
+# 노트북이 많아지면 이 노트북 자료가 상위 N에 못 들어 "자료에는 없습니다"가 났다(11-16 검토).
+_IN_COLLECTION = " AND {col} IN (SELECT id FROM source_documents WHERE collection_id = :collection_id)"
 
-def dense_search(db: Session, user_id: UUID, query_vector: list[float], top_k: int = DENSE_TOP_K) -> list[UUID]:
-    """pgvector HNSW 코사인 근접 검색. `<=>`는 코사인 거리(작을수록 유사)."""
+
+def _scope(col: str, collection_id: UUID | None) -> tuple[str, dict]:
+    return (_IN_COLLECTION.format(col=col), {"collection_id": str(collection_id)}) if collection_id else ("", {})
+
+
+def dense_search(db: Session, user_id: UUID, query_vector: list[float], top_k: int = DENSE_TOP_K,
+                 collection_id: UUID | None = None) -> list[UUID]:
+    """pgvector HNSW 코사인 근접 검색. `<=>`는 코사인 거리(작을수록 유사).
+    HNSW는 후보(ef_search)를 먼저 고르고 WHERE로 거르므로, 거르는 조건이 좁으면 결과가 모자란다 — pgvector 0.8의
+    iterative scan을 켜 모자라면 더 훑게 한다(그 전 버전에서는 이름만 있는 설정이라 무해하다)."""
+    where, extra = _scope("source_id", collection_id)
+    db.execute(text("SELECT set_config('hnsw.iterative_scan', 'strict_order', true)"))
     rows = db.execute(
         text(
-            """
+            f"""
             SELECT id FROM atomic_documents
-            WHERE user_id = :user_id AND dense IS NOT NULL
+            WHERE user_id = :user_id AND dense IS NOT NULL{where}
             ORDER BY dense <=> (:qvec)::vector
             LIMIT :top_k
             """
         ),
-        {"user_id": str(user_id), "qvec": _vector_literal(query_vector), "top_k": top_k},
+        {"user_id": str(user_id), "qvec": _vector_literal(query_vector), "top_k": top_k, **extra},
     ).all()
     return [row[0] for row in rows]
 
 
-def sparse_search(db: Session, user_id: UUID, query_text: str, top_k: int = SPARSE_TOP_K) -> list[UUID]:
+def sparse_search(db: Session, user_id: UUID, query_text: str, top_k: int = SPARSE_TOP_K,
+                  collection_id: UUID | None = None) -> list[UUID]:
     """tsvector(GIN) 어휘 검색. BGE-M3 lexical weight 대신 이 정한 fallback 채널."""
     if not query_text or not query_text.strip():
         return []
+    where, extra = _scope("source_id", collection_id)
     rows = db.execute(
         text(
-            """
+            f"""
             SELECT id FROM atomic_documents
-            WHERE user_id = :user_id AND tsv @@ plainto_tsquery('simple', :q)
+            WHERE user_id = :user_id AND tsv @@ plainto_tsquery('simple', :q){where}
             ORDER BY ts_rank(tsv, plainto_tsquery('simple', :q)) DESC
             LIMIT :top_k
             """
         ),
-        {"user_id": str(user_id), "q": query_text, "top_k": top_k},
+        {"user_id": str(user_id), "q": query_text, "top_k": top_k, **extra},
     ).all()
     return [row[0] for row in rows]
 
 
-def graph_search(db: Session, user_id: UUID, query_text: str, top_k: int = GRAPH_TOP_K) -> list[UUID]:
+def graph_search(db: Session, user_id: UUID, query_text: str, top_k: int = GRAPH_TOP_K,
+                 collection_id: UUID | None = None) -> list[UUID]:
     """질의 엔티티 앵커링 → 2-hop 이웃의 원자문서. 관계형 질의가 아니면 빈 리스트.
 
     앵커링은 규칙 기반 표면형 일치로 한다(4.2: "ML 분류기는 과설계"). 사용자의 엔티티
@@ -64,10 +80,10 @@ def graph_search(db: Session, user_id: UUID, query_text: str, top_k: int = GRAPH
     anchors = _anchor_entities(db, user_id, query_text)
     if not anchors:
         return []
-
+    where, extra = _scope("ad.source_id", collection_id)
     rows = db.execute(
         text(
-            """
+            f"""
             WITH RECURSIVE nb(id, depth) AS (
                 SELECT unnest((:anchors)::uuid[]), 0
               UNION
@@ -80,7 +96,7 @@ def graph_search(db: Session, user_id: UUID, query_text: str, top_k: int = GRAPH
             FROM mentions m
             JOIN (SELECT DISTINCT id FROM nb WHERE depth >= 0) AS reachable ON reachable.id = m.entity_id
             JOIN atomic_documents ad ON ad.id = m.atomic_id
-            WHERE ad.user_id = :user_id
+            WHERE ad.user_id = :user_id{where}
             LIMIT :top_k
             """
         ),
@@ -89,6 +105,7 @@ def graph_search(db: Session, user_id: UUID, query_text: str, top_k: int = GRAPH
             "max_depth": GRAPH_MAX_DEPTH,
             "user_id": str(user_id),
             "top_k": top_k,
+            **extra,
         },
     ).all()
     return [row[0] for row in rows]

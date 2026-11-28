@@ -4,11 +4,17 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy.orm import Session
 
-from app.agents import collections
+from app.agents import collections, doc_map
 from app.api.deps import current_user
 from app.db import get_db
 from app.models import User
-from app.schemas import CollectionIn, CollectionOut, CollectionPatch, DocumentCollectionIn
+from app.schemas import (
+    CollectionIn,
+    CollectionOut,
+    CollectionPatch,
+    DocumentCollectionIn,
+    NotebookCurriculumOut,
+)
 
 router = APIRouter()
 
@@ -33,6 +39,14 @@ def update_collection(collection_id: UUID, req: CollectionPatch, db: Session = D
     try:
         return collections.update(db, user.id, collection_id, name=req.name, position=req.position)
     except LookupError:
+        raise _not_found() from None
+
+
+@router.get("/{collection_id}/curriculum", response_model=NotebookCurriculumOut)
+def curriculum(collection_id: UUID, db: Session = Depends(get_db), user: User = Depends(current_user)) -> NotebookCurriculumOut:
+    try:
+        return doc_map.notebook_curriculum(db, user.id, collection_id)
+    except doc_map.NotFound:
         raise _not_found() from None
 
 

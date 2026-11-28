@@ -6,7 +6,7 @@
   ③ 멈춤       스스로 멈췄나(stop=done) · 걸음 수가 상한 안인가
   ④ 기권       자료에 없는 질문은 기권, 있는 질문은 근거 있는 답(grounded)
   ⑤ 지연       질문 하나 끝까지(도구 + 작성 + 검증)
-같은 질문을 **고정 워크플로(agents/qa — 검색 → 답변 → 검증)**에도 넣어 "에이전트가 언제 이기는가"를 같이 본다(--qa).
+예전에는 같은 질문을 고정 워크플로(agents/qa)에도 넣어 비교했다(--qa) — 그 경로는 2026-11-16에 지웠다. 지난 결과의 qa 칸은 리포트가 그대로 그린다.
 
 문항은 이 파일의 질문 16개(직접 작성). 정답(필수 도구·답할 수 있는지)은 시연 DB(synapse_skeleton, 도메인 문서 5개)에서
 용어가 실제로 있는지 확인해 정했다(2026-10-12). 리포트에는 점수·도구 호출·인자만 남기고 **답 문장은 남기지 않는다**
@@ -15,7 +15,7 @@
     # 개발 컨테이너 안, 실행 중인 백엔드와 같은 DB·임베딩으로 (Ollama는 Windows 호스트)
     cd backend && uv run python devtools/tool_bench.py --account domain-v2 \\
         --model "openai:http://host.docker.internal:11434/v1|qwen3.5:9b|none" \\
-        --model "openai:http://host.docker.internal:11434/v1|gemma4:26b-a4b-it-qat" --qa
+        --model "openai:http://host.docker.internal:11434/v1|gemma4:26b-a4b-it-qat"
     # 역할 나누기: 도구 고르기는 A, 답 쓰기는 B  →  --compose "openai:…|qwen3.5:9b|none"
     → backend/eval/results/toolbench-<시각>.md (+ .json)
 """
@@ -36,7 +36,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from sqlalchemy import select
 
-from app.agents import assistant, planning, qa
+from app.agents import assistant, planning
 from app.db import SessionLocal
 from app.models import User
 from devtools.model_bench import provider
@@ -147,23 +147,6 @@ def run_agent(label: str, llm, composer, uid, db) -> list[dict]:
     return rows
 
 
-def run_qa(label: str, llm, uid, db) -> list[dict]:
-    rows = []
-    for q in BENCH:
-        t0 = time.perf_counter()
-        try:
-            out = qa.answer(q.question, uid, db=db, llm=llm)
-            r = {"id": q.id, "kind": q.kind, "answer_ok": out.grounded == q.answerable, "grounded": out.grounded,
-                 "ms": int((time.perf_counter() - t0) * 1000), "answer": out.answer, "error": None}
-        except Exception as exc:  # noqa: BLE001
-            db.rollback()
-            r = {"id": q.id, "kind": q.kind, "answer_ok": False, "grounded": False, "ms": int((time.perf_counter() - t0) * 1000),
-                 "answer": "", "error": f"{type(exc).__name__}: {str(exc)[:200]}"}
-        rows.append(r)
-        print(f"  {label[:34]:<34} {q.id:<20} 답{'✓' if r['answer_ok'] else '✗'} {r['ms']:>6}ms", flush=True)
-    return rows
-
-
 def _pct(xs) -> str:
     xs = [x for x in xs if x is not None]
     return f"{sum(xs)}/{len(xs)}" if xs and isinstance(xs[0], bool) else (f"{statistics.mean(xs):.2f}" if xs else "-")
@@ -210,7 +193,6 @@ def main() -> int:
     ap.add_argument("--account", help="시연 계정 이메일 앞부분(예: domain-v2) — --merge 외에는 필수")
     ap.add_argument("--model", action="append", default=[], help="도구를 고르는 모델(model_bench 형식, 여러 번)")
     ap.add_argument("--compose", help="답을 쓰는 모델(없으면 각 --model이 직접)")
-    ap.add_argument("--qa", action="store_true", help="같은 질문을 고정 워크플로(QA)에도 — 각 --model로")
     ap.add_argument("--only", help="질문 id 앞부분으로 거르기(예: x)")
     ap.add_argument("--timeout", type=float, default=120.0,
                     help="LLM 요청 하나의 시간 상한(초). CPU로 일부 내린 큰 모델이 끝없이 생성하는 경우를 끊는다 — 끊기면 그 문항은 실패로 센다")
@@ -244,8 +226,6 @@ def main() -> int:
             name += "(사고 끔)"
         label = name + (f" → {a.compose.split('|')[1]}" if a.compose else "")
         agent_rows[label] = run_agent(label, llm, composer, uid, db)
-        if a.qa:
-            qa_rows[name] = run_qa(name, llm, uid, db)
     OUT.mkdir(parents=True, exist_ok=True)
     stem = OUT / f"toolbench-{datetime.now(UTC).astimezone():%Y%m%d-%H%M%S}"
     stem.with_suffix(".md").write_text(report(agent_rows, qa_rows), encoding="utf-8")

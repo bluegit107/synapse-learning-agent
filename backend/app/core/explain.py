@@ -15,6 +15,7 @@ from app.core.tools import clean_general
 from app.schemas import ConceptExplainGen
 
 MAX_SENTENCES = 6
+MAX_OUTPUT_TOKENS = 1500    # 보통 300~700토큰 — 같은 말을 되풀이하는 폭주 출력을 막는다(2026-11-21 실측 4만 토큰)
 MAX_GENERAL = 2
 BODY_CHARS = 1200
 

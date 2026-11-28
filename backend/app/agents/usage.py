@@ -55,14 +55,42 @@ class UsageLimitError(RuntimeError):
         self.resets_at = resets_at
 
 
+def _cost_events(db: Session, user_id: UUID, now: datetime) -> list[tuple[datetime, float]]:
+    rows = db.execute(select(LLMCall.created_at, LLMCall.cost_usd)
+                      .where(LLMCall.user_id == user_id, LLMCall.created_at >= now - 2 * WEEK,
+                             LLMCall.cost_usd.is_not(None))).all()
+    return [(t, float(c)) for t, c in rows]
+
+
+def judge_questions(db: Session, user_id: UUID, *, now: datetime | None = None,
+                    events: list[tuple[datetime, float]] | None = None) -> tuple[int, datetime | None]:
+    """(이번 5시간 창에서 판단 모델로 답한 질문 수, 창 초기화 시각). 답 작성(assistant_compose)을 판단 모델로 한 실행을 센다 —
+    로비(작은 모델)·가벼운 모델로 답한 질문은 세지 않는다. 열린 창이 없으면 (0, None)."""
+    now = now or datetime.now(UTC)
+    _cost, reset = current_window(events if events is not None else _cost_events(db, user_id, now), WINDOW, now)
+    if reset is None:
+        return 0, None
+    n = db.scalar(select(func.count(func.distinct(LLMCall.run_id)))
+                  .where(LLMCall.user_id == user_id, LLMCall.purpose == "assistant_compose",
+                         LLMCall.model == get_settings().llm_model_judge, LLMCall.created_at >= reset - WINDOW,
+                         LLMCall.created_at <= now))
+    return int(n or 0), reset
+
+
+def question_model(db: Session, user_id: UUID, *, now: datetime | None = None) -> tuple[bool, datetime | None]:
+    """질문을 가벼운 모델로 답할지 — (가벼운 모델인가, 창 초기화 시각). 한도를 끈 설정·상한 0이면 늘 판단 모델."""
+    s = get_settings()
+    if not s.usage_limits or s.usage_judge_questions <= 0:
+        return False, None
+    used, reset = judge_questions(db, user_id, now=now)
+    return used >= s.usage_judge_questions, reset
+
+
 def limits(db: Session, user_id: UUID, *, now: datetime | None = None) -> UsageLimitsOut:
     """5시간 창 + 주 한도의 현재 %와 초기화 시각. 값은 llm_calls의 비용 합(기록 시점 단가)."""
     s = get_settings()
     now = now or datetime.now(UTC)
-    rows = db.execute(select(LLMCall.created_at, LLMCall.cost_usd)
-                      .where(LLMCall.user_id == user_id, LLMCall.created_at >= now - 2 * WEEK,
-                             LLMCall.cost_usd.is_not(None))).all()
-    events = [(t, float(c)) for t, c in rows]
+    events = _cost_events(db, user_id, now)
     w_cost, w_reset = current_window(events, WINDOW, now)
     k_cost, k_reset = current_window(events, WEEK, now)
     w_pct = 100 * w_cost / s.usage_window_usd if s.usage_window_usd > 0 else 0.0
@@ -72,7 +100,26 @@ def limits(db: Session, user_id: UUID, *, now: datetime | None = None) -> UsageL
     return UsageLimitsOut(enabled=s.usage_limits, window_pct=round(min(w_pct, 100), 1), window_resets_at=w_reset,
                           week_pct=round(min(k_pct, 100), 1), week_resets_at=k_reset,
                           blocked=s.usage_limits and (w_pct >= 100 or k_pct >= 100), unit_pct=unit,
-                          window_usd=s.usage_window_usd)
+                          window_usd=s.usage_window_usd,
+                          judge_questions_used=judge_questions(db, user_id, now=now, events=events)[0],
+                          judge_questions_cap=max(0, s.usage_judge_questions) if s.usage_limits else 0)
+
+
+def next_utc_midnight(now: datetime | None = None) -> datetime:
+    now = now or datetime.now(UTC)
+    return (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+def service_budget_exhausted(db: Session, *, now: datetime | None = None) -> bool:
+    """모든 사용자의 오늘(UTC) LLM 비용 합이 GLOBAL_DAILY_USD에 닿았는가. 0이면 상한 없음.
+    사용자별 한도와 별개의 마지막 방어선 — 코드를 받은 사람이 많아져도 하루 지출이 이 값을 넘지 않는다."""
+    cap = get_settings().global_daily_usd
+    if cap <= 0:
+        return False
+    now = now or datetime.now(UTC)
+    start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    spent = db.scalar(select(func.coalesce(func.sum(LLMCall.cost_usd), 0)).where(LLMCall.created_at >= start))
+    return float(spent or 0) >= cap
 
 
 def ensure_budget(db: Session, user_id: UUID) -> None:

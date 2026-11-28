@@ -5,7 +5,7 @@
 지연·토큰. 메모 내용의 좋고 나쁨은 사람이 본다 — 메모와 근거 말은 .json(커밋 제외: 강의 글)으로만 남기고 .md에는 수치만.
 단서 규칙은 frontend/src/lib/lecture-assist.ts의 CUES를 그대로 옮긴 것(바꾸면 둘 다).
 
-    cd backend && uv run python devtools/lecture_tips_eval.py <전사 파일>.txt [--dry]
+    cd backend && uv run python devtools/lecture_tips_eval.py ../storage/domain/transcripts/<파일>.txt [--dry]
     → backend/eval/results/lecture-tips-<시각>.md (+ .json)
 """
 from __future__ import annotations

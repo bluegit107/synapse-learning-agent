@@ -1,7 +1,7 @@
 {
   // 데스크탑(Windows · Docker Desktop WSL2) 개발 컨테이너 — 프로젝트 도구를 전부 이 안에 둔다.
   // DB는 호스트 Docker의 synapse-db-1(docker-compose.yml)을 그대로 쓰고, 컨테이너 안에서는 host.docker.internal:5433으로 붙는다.
-  // GPU 로컬 모델(Ollama·Strata)은 이 컨테이너가 아니라 Windows 호스트에서 돈다 — 백엔드는 LLM_BASE_URL_*로 붙는다(ADR-0038).
+  // GPU 로컬 모델(Ollama·Strata)은 이 컨테이너가 아니라 Windows 호스트에서 돈다 — 백엔드는 LLM_BASE_URL_*로 붙는다.
   "name": "synapse-dev",
   "build": { "dockerfile": "Dockerfile" },
   "features": {

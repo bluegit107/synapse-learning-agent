@@ -8,6 +8,8 @@ const PATHS: Record<string, string> = {
   repeat: "M17 2l3 3-3 3M4 11V9a4 4 0 0 1 4-4h12M7 22l-3-3 3-3M20 13v2a4 4 0 0 1-4 4H4",
   book: "M4 19.5V5a2 2 0 0 1 2-2h14v16H6.5A2.5 2.5 0 0 0 4 21.5V19.5M8 7h8M8 11h6",
   check: "M5 12.5l4.5 4.5L19 7.5",
+  "thumbs-up": "M7 10v10H4V10zM7 10l4-7a2 2 0 0 1 2.5 2.4L12.6 9H19a2 2 0 0 1 2 2.3l-1.3 7A2 2 0 0 1 17.7 20H7",
+  "thumbs-down": "M7 14V4H4v10zM7 14l4 7a2 2 0 0 0 2.5-2.4L12.6 15H19a2 2 0 0 0 2-2.3l-1.3-7A2 2 0 0 0 17.7 4H7",
   plus: "M12 5v14M5 12h14",
   minus: "M5 12h14",
   x: "M6 6l12 12M18 6L6 18",

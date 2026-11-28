@@ -11,13 +11,14 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import Select, func, select
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
 from app.agents.planning import DEFAULT_TZ, local_today
 from app.agents.reviews import _scheduler_for_user
 from app.core import cohort, planning
 from app.core.fsrs_service import CardState, retrievability
-from app.models import AtomicDocument, Card, Entity, Mention, ReviewLog, SourceDocument
+from app.models import AtomicDocument, Card, Entity, ReviewLog, SourceDocument
 from app.schemas import (
     CardBucketsOut,
     DailyReviewsOut,
@@ -43,9 +44,8 @@ def _scoped(q: Select, user_id: UUID, *, source_id: UUID | None, collection_id: 
         q = q.where(SourceDocument.id == source_id)
     if collection_id is not None:
         q = q.where(SourceDocument.collection_id == collection_id)
-    if entity_ids is not None:
-        q = q.where(select(Mention.atomic_id).where(Mention.atomic_id == Card.atomic_id,
-                                                    Mention.entity_id.in_(entity_ids)).exists())
+    if entity_ids is not None:   # 카드가 묻는 개념(DECISIONS 0054) — 원자문서가 언급하는 개념이 아니다
+        q = q.where(Card.entity_id.in_(entity_ids))
     return q
 
 
@@ -86,6 +86,12 @@ def review_stats(db: Session, user_id: UUID, *, days: int = 30, tz: str = DEFAUL
         doc = per_doc.setdefault(sid, DocumentReviewStatsOut(source_id=sid, filename=filename, collection_id=cid))
         _bump(doc, bucket, due_now)
         dues.append(c.due)
+        if c.feedback == 1:   # 카드 품질 측정값 — 사용자가 누른 👍/👎
+            doc.thumbs_up += 1
+        elif c.feedback == -1:
+            doc.thumbs_down += 1
+            if c.feedback_reason:
+                doc.down_reasons[c.feedback_reason] = doc.down_reasons.get(c.feedback_reason, 0) + 1
 
     # 복습 기록 — 누적(문서별·전체)은 SQL로 세고, 기간 안은 현지 날짜로 묶는다
     logs = _scoped(select(ReviewLog.rating, ReviewLog.reviewed_at).select_from(ReviewLog).join(Card, Card.id == ReviewLog.card_id),
@@ -100,6 +106,15 @@ def review_stats(db: Session, user_id: UUID, *, days: int = 30, tz: str = DEFAUL
         total, correct = total + n, correct + ok
         if sid in per_doc:
             per_doc[sid].reviews, per_doc[sid].correct = n, ok
+    # 첫 시도 정답률 — 카드마다 처음 푼 판단만(다시 푼 것은 복습 효과라 문항 품질과 섞지 않는다)
+    first = (select(ReviewLog.card_id, ReviewLog.rating).where(ReviewLog.user_id == user_id)
+             .ext(distinct_on(ReviewLog.card_id)).order_by(ReviewLog.card_id, ReviewLog.reviewed_at).subquery())
+    for sid, n, ok in db.execute(
+        _scoped(select(SourceDocument.id, func.count(), func.count().filter(first.c.rating >= 3))
+                .select_from(first).join(Card, Card.id == first.c.card_id), user_id, **scope).group_by(SourceDocument.id)
+    ).all():
+        if sid in per_doc:
+            per_doc[sid].first_tries, per_doc[sid].first_correct = n, ok
 
     start = today - timedelta(days=days - 1)
     since = datetime.combine(start, datetime.min.time(), zone)
@@ -121,7 +136,7 @@ def review_stats(db: Session, user_id: UUID, *, days: int = 30, tz: str = DEFAUL
     missed_rows = db.execute(
         _scoped(select(Entity.id, Entity.name, func.count().filter(ReviewLog.rating == 1).label("misses"), func.count())
                 .select_from(ReviewLog).join(Card, Card.id == ReviewLog.card_id), user_id, **scope)
-        .join(Mention, Mention.atomic_id == Card.atomic_id).join(Entity, Entity.id == Mention.entity_id)
+        .join(Entity, Entity.id == Card.entity_id)
         .where(ReviewLog.user_id == user_id, ReviewLog.reviewed_at >= since, Entity.user_id == user_id)
         .group_by(Entity.id, Entity.name).having(func.count().filter(ReviewLog.rating == 1) > 0)
         .order_by(func.count().filter(ReviewLog.rating == 1).desc(), Entity.name).limit(MISSED_LIMIT)
@@ -152,7 +167,7 @@ def scoped_session(db: Session, user_id: UUID, req: ScopedSessionIn) -> ReviewSe
     snaps = []
     for c in db.scalars(_scoped(select(Card), user_id, **scope)).all():
         lite = _lite(c, scheduler, now)
-        snaps.append(cohort.CardSnapshot(card_id=c.id, atomic_id=c.atomic_id, entity_id=c.atomic_id, community=0,
+        snaps.append(cohort.CardSnapshot(card_id=c.id, atomic_id=c.atomic_id, entity_id=c.entity_id or c.atomic_id, community=0,
                                          retrievability=lite.retrievability, stability=lite.stability,
                                          fsrs_state=lite.fsrs_state))
     return ReviewSessionOut(session_id=uuid.uuid4(), source="scoped",

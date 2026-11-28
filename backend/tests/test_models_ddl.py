@@ -35,7 +35,8 @@ def test_cards_stores_dsr_state():
 def test_every_user_table_has_user_id_fk():
     """C8 회귀 방지: 조인 없이 테넌트 격리가 가능해야 한다."""
     exempt = {"users", "refresh_tokens", "atomic_document_tags", "atomic_document_categories",
-              "mentions", "ontology_edges"}
+              "mentions", "ontology_edges",
+              "access_codes"}   # 개발자가 발급하는 전역 표 — 사용자 데이터가 아니다
     for name, table in Base.metadata.tables.items():
         if name in exempt:
             continue

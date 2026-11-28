@@ -1,7 +1,7 @@
 """복습 큐와 채점. 스케줄링은 core/fsrs_service.py에 위임한다."""
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.orm import Session
 
 from app.agents import graph_view, review_hub, reviews
@@ -11,6 +11,7 @@ from app.models import User
 from app.schemas import (
     CardBatchRequest,
     CardDue,
+    CardFeedbackIn,
     ConceptLearningOut,
     ReviewHubStatsOut,
     ReviewRequest,
@@ -48,6 +49,18 @@ def review_card(
         return reviews.review_card(db, user.id, card_id, req.rating, req.latency_ms)
     except reviews.CardNotFound:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "card not found") from None
+
+
+@router.post("/{card_id}/feedback", status_code=204)
+def card_feedback(
+    card_id: UUID, req: CardFeedbackIn, db: Session = Depends(get_db), user: User = Depends(current_user),
+) -> Response:
+    """카드 👍/👎. vote=null이면 지운다."""
+    try:
+        reviews.card_feedback(db, user.id, card_id, req.vote, req.reason)
+    except reviews.CardNotFound:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "card not found") from None
+    return Response(status_code=204)
 
 
 @router.get("/stats/by-tag")

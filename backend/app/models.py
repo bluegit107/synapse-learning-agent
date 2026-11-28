@@ -184,6 +184,8 @@ class Recording(Base):
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     course_info_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)   # 수업 정보를 뽑은 때(0026)
+    # 지금 말하는 쪽의 확률(0031, core/slide_match) — {"source_id": 자료, "belief": [쪽마다]}. 자료가 바뀌면 처음부터
+    slide_state: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     __table_args__ = (Index("ix_recordings_user_collection", "user_id", "collection_id"),)
 
 
@@ -268,8 +270,89 @@ class QuizAttempt(Base):
     __table_args__ = (Index("ix_quiz_attempts_quiz", "quiz_id"),)
 
 
+class MockExam(Base):
+    """모의고사(alembic 0035, P0-3) — 족보(선택)·출제 경향 메모(선택)로 분석한 스타일(style)대로 만든 시험지.
+    족보 파일·글은 저장하지 않는다(분석 결과만). style = {mcq, short, essay(%), difficulty, tips[], emphasis[]}."""
+    __tablename__ = "mock_exams"
+    id: Mapped[uuid.UUID] = _pk()
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    collection_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("collections.id", ondelete="CASCADE"), nullable=True)
+    title: Mapped[str] = mapped_column(Text)
+    style: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
+    hint: Mapped[str | None] = mapped_column(Text, nullable=True)
+    from_past: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    time_limit_min: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    __table_args__ = (Index("ix_mock_exams_user_collection", "user_id", "collection_id"),)
+
+
+class MockExamItem(Base):
+    """모의고사 문항 — kind mcq(객관식)|short(단답)|essay(서술). 근거 원자문서 하나. 서술형은 채점 기준(rubric)으로 스스로 채점."""
+    __tablename__ = "mock_exam_items"
+    id: Mapped[uuid.UUID] = _pk()
+    exam_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("mock_exams.id", ondelete="CASCADE"))
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    position: Mapped[int] = mapped_column(Integer)
+    kind: Mapped[str] = mapped_column(String(8))
+    atomic_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("atomic_documents.id", ondelete="CASCADE"))
+    question: Mapped[str] = mapped_column(Text)
+    choices: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")
+    answer_index: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    answer: Mapped[str] = mapped_column(Text, default="", server_default="")
+    accept: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")
+    rubric: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")
+    explanation: Mapped[str] = mapped_column(Text, default="", server_default="")
+    __table_args__ = (Index("ix_mock_exam_items_exam", "exam_id", "position"),)
+
+
+class MockExamAttempt(Base):
+    """모의고사 풀이 — answers = [{item_id, choice?, text?, score(0~1)}], score = 합."""
+    __tablename__ = "mock_exam_attempts"
+    id: Mapped[uuid.UUID] = _pk()
+    exam_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("mock_exams.id", ondelete="CASCADE"))
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    answers: Mapped[list] = mapped_column(JSONB)
+    score: Mapped[float] = mapped_column(Float)
+    total: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    __table_args__ = (Index("ix_mock_exam_attempts_exam", "exam_id"),)
+
+
+class ClassSlot(Base):
+    """수업 시간표 한 칸(alembic 0036) — 요일(0=월)·시작·끝 → 노트북. 로비가 지금·곧 수업인 노트북을 위에 띄운다."""
+    __tablename__ = "class_slots"
+    id: Mapped[uuid.UUID] = _pk()
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    collection_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("collections.id", ondelete="CASCADE"))
+    weekday: Mapped[int] = mapped_column(SmallInteger)
+    start_time: Mapped[time] = mapped_column(Time)
+    end_time: Mapped[time] = mapped_column(Time)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    __table_args__ = (
+        CheckConstraint("weekday BETWEEN 0 AND 6", name="ck_class_slots_weekday"),
+        CheckConstraint("start_time < end_time", name="ck_class_slots_order"),
+        Index("ix_class_slots_user", "user_id", "weekday"),
+    )
+
+
+class StudioDoc(Base):
+    """스튜디오 결과물(alembic 0037, -7) — guide|briefing|infographic|audio|video. content.sections[].lines[] 중 자료 문장은
+    인용 검증을 통과한 것만(atomic_id), 오디오의 짧은 연결 말만 근거 없이 둔다."""
+    __tablename__ = "studio_docs"
+    id: Mapped[uuid.UUID] = _pk()
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    collection_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("collections.id", ondelete="CASCADE"))
+    kind: Mapped[str] = mapped_column(String(16))
+    title: Mapped[str] = mapped_column(Text)
+    content: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
+    model: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    __table_args__ = (Index("ix_studio_docs_user_collection", "user_id", "collection_id"),)
+
+
 class TranscriptSegment(Base):
-    """녹음 조각 하나의 전사. t_*_ms = 녹음 시작부터. page = 그때 보던 자료 쪽(1-기준, 없으면 NULL)."""
+    """녹음 조각 하나의 전사. t_*_ms = 녹음 시작부터. source_id·page = 이 조각이 가리키는 자료와 쪽(1-기준, 없으면 NULL).
+    page_by = 그 쪽을 정한 근거 — speech(말 내용으로 찾음, core/slide_match) · view(학생이 보던 쪽). 0031"""
     __tablename__ = "transcript_segments"
     id: Mapped[uuid.UUID] = _pk()
     recording_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("recordings.id", ondelete="CASCADE"))
@@ -279,6 +362,8 @@ class TranscriptSegment(Base):
     t_end_ms: Mapped[int] = mapped_column(Integer)
     text: Mapped[str] = mapped_column(Text)
     page: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    source_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("source_documents.id", ondelete="SET NULL"), nullable=True)
+    page_by: Mapped[str | None] = mapped_column(String(8), nullable=True)
     __table_args__ = (UniqueConstraint("recording_id", "seq", name="uq_segment_recording_seq"),)
 
 
@@ -415,7 +500,7 @@ class Relation(Base):
     evidence_atomic_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("atomic_documents.id", ondelete="SET NULL"), nullable=True
     )
-    # PART_OF 방향 검증 결과: consistent|flipped|conflict|unverified. conflict = 검증 큐(core/relations.check_part_of)
+    # PART_OF 방향 검증 결과: consistent|flipped|conflict|unverified. conflict = 검증 큐(예전 관계 판정이 남긴 값 — 지금은 개념 지도가 unverified로 넣는다)
     direction_check: Mapped[str | None] = mapped_column(String(16), nullable=True)
     # strict(골격 관계) | relaxed(넓게 보기 보조 — 지표·선수 관계에서 뺀다) | NULL(이전 파이프라인). alembic 0012
     tier: Mapped[str | None] = mapped_column(String(8), nullable=True)
@@ -494,7 +579,11 @@ class Card(Base):
     __tablename__ = "cards"
     id: Mapped[uuid.UUID] = _pk()
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    # 주 근거 원자문서 — 원문 쪽 링크·자료 범위 거름에 쓴다. 근거 목록 전체는 source_ids
     atomic_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("atomic_documents.id", ondelete="CASCADE"))
+    # 이 카드가 묻는 개념(alembic 0032, 3단계 개념 중심) — 학습 상태·노드 색·개념 퀴즈 범위는 이것만 본다.
+    # NULL = 개념이 없는 카드(언어 표현 문서) 또는 개념이 지워진 카드(복습 기록은 남긴다 — SET NULL)
+    entity_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("entities.id", ondelete="SET NULL"), nullable=True)
     card_type: Mapped[str] = mapped_column(String(16))  # recall|cloze|mcq
     question: Mapped[str] = mapped_column(Text)
     answer: Mapped[str] = mapped_column(Text)
@@ -510,7 +599,12 @@ class Card(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     # {lang, question, answer, distractors} — 기계번역, 미검증. 표시 전용이고 검증 파이프라인은 읽지 않는다
     display_translation: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
-    __table_args__ = (Index("ix_cards_user_due", "user_id", "due"), Index("ix_cards_atomic", "atomic_id"))
+    # 👍/👎(alembic 0033) — 1 | -1 | NULL, 👎 이유 하나(too_easy·too_hard·ambiguous·off_material). 마지막 판단만
+    feedback: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    feedback_reason: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    feedback_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    __table_args__ = (Index("ix_cards_user_due", "user_id", "due"), Index("ix_cards_atomic", "atomic_id"),
+                      Index("ix_cards_entity", "entity_id"))
 
 
 class ReviewLog(Base):
@@ -535,6 +629,7 @@ class UserSettings(Base):
     fsrs_parameters: Mapped[list[float] | None] = mapped_column(ARRAY(Float), nullable=True)
     optimized_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     ui_locale: Mapped[str] = mapped_column(String(8), server_default="ko", default="ko")   # 화면 언어 ko|en
+    requested_plan: Mapped[str | None] = mapped_column(String(16), nullable=True)   # 고른 요금제(결제 전 — 관심 표시일 뿐, 0030)
     __table_args__ = (
         CheckConstraint("desired_retention BETWEEN 0.70 AND 0.97", name="ck_retention_range"),
     )
@@ -583,6 +678,8 @@ class LLMCall(Base):
     completion_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # completion_tokens 중 사고(reasoning) 몫 — 공급자가 알려 줄 때만(alembic 0020, 0.7)
     reasoning_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # prompt_tokens 중 프롬프트 캐시에서 읽은 몫 — 관찰용, cost_usd는 정가 그대로(alembic 0034)
+    cached_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     attempts: Mapped[int] = mapped_column(Integer, default=1)  # 구조화 출력 자가수정 횟수
     ok: Mapped[bool] = mapped_column(Boolean)
@@ -708,4 +805,44 @@ class Task(Base):
     __table_args__ = (
         Index("ix_tasks_user_status_pos", "user_id", "status", "position"),
         Index("ix_tasks_user_due", "user_id", "due_date"),
+    )
+
+
+class AccessCode(Base):
+    """이용 코드(초대 코드, alembic 0030). 계정은 누구나 만들지만 기능은 코드를 등록한 계정만 쓴다(app/agents/access).
+
+    원문은 저장하지 않는다(해시만, core/access_code). 사용자 것이 아니라 개발자가 발급하는 전역 표라 user_id가 없다.
+    """
+    __tablename__ = "access_codes"
+    id: Mapped[uuid.UUID] = _pk()
+    code_hash: Mapped[str] = mapped_column(CHAR(64), unique=True)
+    hint: Mapped[str] = mapped_column(String(8))                      # 끝 4자리 — 목록에서 알아보기
+    plan: Mapped[str] = mapped_column(String(16), server_default="beta")
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)     # 누구에게 줬는지(사용자 피드백 메모)
+    max_uses: Mapped[int] = mapped_column(Integer, server_default="1")
+    used_count: Mapped[int] = mapped_column(Integer, server_default="0")
+    grant_days: Mapped[int | None] = mapped_column(Integer, nullable=True)   # 등록한 날부터 이용 기간. NULL = 기한 없음
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)   # 이 뒤로는 등록 불가
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    __table_args__ = (
+        CheckConstraint("max_uses >= 1 AND used_count >= 0 AND used_count <= max_uses", name="ck_access_codes_uses"),
+    )
+
+
+class AccessGrant(Base):
+    """이용 권한 — 코드를 등록하면 한 행. 폐기(revoked_at)·만료(expires_at)되지 않은 행이 하나라도 있으면 기능을 쓴다.
+    한 계정이 같은 코드를 두 번 쓰지 못한다(유일 제약). 코드가 지워져도 권한 기록은 남는다."""
+    __tablename__ = "access_grants"
+    id: Mapped[uuid.UUID] = _pk()
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    code_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("access_codes.id", ondelete="SET NULL"), nullable=True)
+    plan: Mapped[str] = mapped_column(String(16))
+    source: Mapped[str] = mapped_column(String(16), server_default="code")   # code | legacy(0030 이전 계정) | operator
+    granted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    __table_args__ = (
+        UniqueConstraint("user_id", "code_id", name="uq_access_grants_user_code"),
+        Index("ix_access_grants_user", "user_id"),
     )

@@ -8,7 +8,7 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 from fastapi.testclient import TestClient
 
-from app.agents import qa as qa_agent
+from app.agents import assistant as assistant_agent
 from app.api import auth as auth_api
 from app.config import get_settings
 from app.core.security import hash_password
@@ -43,10 +43,11 @@ def _google_login(client, monkeypatch, *, email, sub, next_path="/graph", state_
 
 
 def test_providers_reflect_settings(client, settings, monkeypatch):
-    assert client.get("/auth/providers").json() == {"google": True, "password": True, "registration": True}
+    assert client.get("/auth/providers").json() == {"google": True, "password": True, "registration": True, "access_codes": False}
     monkeypatch.setattr(settings, "password_auth", "auto")
     monkeypatch.setattr(settings, "environment", "production")
-    assert client.get("/auth/providers").json() == {"google": True, "password": False, "registration": True}
+    # 개발 환경 밖에서는 이용 코드 게이트가 켜진다(alembic 0030)
+    assert client.get("/auth/providers").json() == {"google": True, "password": False, "registration": True, "access_codes": True}
 
 
 def test_google_creates_user_and_redirects_with_refresh_cookie(db, client, settings, monkeypatch):
@@ -97,11 +98,13 @@ def test_password_auth_disabled_in_production(client, settings, monkeypatch):
 
 def test_consent_gate(db, client, settings, monkeypatch):
     # 게이트만 본다 — 질의 자체는 부르지 않는다(임베딩·LLM 호출 비용 0)
-    monkeypatch.setattr(qa_agent, "answer", lambda *a, **k: (_ for _ in ()).throw(qa_agent.ProviderUnavailable()))
+    from app.schemas import AssistantResponse
+
+    monkeypatch.setattr(assistant_agent, "run", lambda *a, **k: AssistantResponse(answer="가짜", grounded=False))
     email = f"consent-{uuid.uuid4().hex[:8]}@example.com"
     tok = client.post("/auth/register", json={"email": email, "password": "correct horse battery"}).json()["access_token"]
     h = {"Authorization": f"Bearer {tok}"}
-    assert client.post("/qa", json={"question": "x"}, headers=h).json()["detail"] == "consent_required"
+    assert client.post("/assistant", json={"question": "x"}, headers=h).json()["detail"] == "consent_required"
     [c] = client.get("/auth/consents", headers=h).json()
     assert c["granted"] is False and c["required_version"] == settings.consent_version
     # 옛 문구 버전에 대한 동의는 거절
@@ -110,11 +113,11 @@ def test_consent_gate(db, client, settings, monkeypatch):
     assert client.post("/auth/consents", json={"kind": "llm_third_party", "granted": True,
                                                "version": settings.consent_version}, headers=h).status_code == 204
     assert client.get("/auth/consents", headers=h).json()[0]["granted"] is True
-    assert client.post("/qa", json={"question": "x"}, headers=h).status_code == 503   # 게이트 통과 → 가짜 질의
+    assert client.post("/assistant", json={"question": "x"}, headers=h).status_code == 200   # 게이트 통과 → 가짜 질의
     # 철회하면 다시 막힌다(append-only — 최신 행이 이긴다)
     client.post("/auth/consents", json={"kind": "llm_third_party", "granted": False,
                                         "version": settings.consent_version}, headers=h)
-    assert client.post("/qa", json={"question": "x"}, headers=h).status_code == 403
+    assert client.post("/assistant", json={"question": "x"}, headers=h).status_code == 403
 
 
 def test_consent_after_clock_skew_still_wins(db, client, settings):

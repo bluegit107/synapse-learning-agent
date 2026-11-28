@@ -88,12 +88,15 @@ class Usage:
     completion_tokens: int = 0
     # 사고(reasoning) 토큰 — completion_tokens에 이미 포함되어 출력 단가로 과금된다. 따로 세서 사고가 켜졌는지 본다(0.7)
     reasoning_tokens: int = 0
+    # 프롬프트 캐시에서 읽은 입력 토큰(prompt_tokens에 포함). 비용 계산은 여전히 전부 정가로 센다(상한은 넉넉한 쪽으로) — 이 수는 관찰용
+    cached_tokens: int = 0
 
     def __add__(self, other: Usage) -> Usage:
         return Usage(
             self.prompt_tokens + other.prompt_tokens,
             self.completion_tokens + other.completion_tokens,
             self.reasoning_tokens + other.reasoning_tokens,
+            self.cached_tokens + other.cached_tokens,
         )
 
 
@@ -101,7 +104,20 @@ def _usage(data: dict) -> Usage:
     """OpenAI 호환 응답의 usage. 사고 토큰은 completion_tokens_details.reasoning_tokens(OpenRouter·OpenAI)."""
     u = data.get("usage") or {}
     details = u.get("completion_tokens_details") or {}
-    return Usage(u.get("prompt_tokens", 0), u.get("completion_tokens", 0), details.get("reasoning_tokens") or 0)
+    cached = (u.get("prompt_tokens_details") or {}).get("cached_tokens") or 0
+    return Usage(u.get("prompt_tokens", 0), u.get("completion_tokens", 0), details.get("reasoning_tokens") or 0, cached)
+
+
+def _with_prompt_cache(model: str, messages: list[dict]) -> list[dict]:
+    """Anthropic 모델(OpenRouter)이면 시스템 메시지에 캐시 표시를 붙인다 — 도구 정의 + 시스템 프롬프트가 캐시 앞부분이 되어,
+    같은 질문의 다음 걸음·5분 안의 다음 질문은 그 부분을 정가의 10%로 읽는다(11-16 검토: 걸음마다 전부 다시 보냈다).
+    1024토큰보다 짧으면 Anthropic이 캐시하지 않을 뿐 해는 없다. 다른 모델(Gemini·OpenAI)은 자동 캐시라 손대지 않는다.
+    받은 목록은 바꾸지 않는다(도구 루프가 같은 목록에 계속 덧붙인다)."""
+    if not model.startswith("anthropic/") or not messages or messages[0].get("role") != "system" \
+            or not isinstance(messages[0].get("content"), str):
+        return messages
+    first = {**messages[0], "content": [{"type": "text", "text": messages[0]["content"], "cache_control": {"type": "ephemeral"}}]}
+    return [first, *messages[1:]]
 
 
 @dataclass
@@ -179,6 +195,7 @@ class LLMProvider(Protocol):
         max_repair_attempts: int = 1,
         images: Sequence[ImageInput] = (),
         check: Check | None = None,
+        max_tokens: int | None = None,
     ) -> LLMResult: ...
 
 
@@ -226,6 +243,7 @@ class OpenRouterClient:
         max_repair_attempts: int = 1,
         images: Sequence[ImageInput] = (),
         check: Check | None = None,
+        max_tokens: int | None = None,
     ) -> LLMResult:
         """스키마를 만족하는 결과만 반환한다.
 
@@ -251,8 +269,11 @@ class OpenRouterClient:
             },
         }
         self._apply_reasoning(body)
+        if max_tokens:   # 출력 상한 — 같은 말을 되풀이하는 폭주 출력(실측 한 번에 4만 토큰·$0.10)이 비용을 키우지 않게
+            body["max_tokens"] = max_tokens
         if self.is_openrouter:
             body["provider"] = {"require_parameters": True}
+            body["messages"] = _with_prompt_cache(self.model, body["messages"])
         if self._json_fallback:
             _to_json_mode(body, schema)
 
@@ -294,7 +315,8 @@ class OpenRouterClient:
         썼다(OS 2장 실측 2026-10-14). 답은 작성 단계가 따로 쓴다.
         tool_choice="required"면 도구를 반드시 부르게 한다(지원하지 않는 서버는 무시 — 그래서 하네스는 도구 목록도 좁힌다).
         실패(전송·4xx·깨진 응답)는 StructuredOutputError — 호출부(agents/assistant)가 루프를 멈추고 작성 단계로 간다."""
-        body: dict[str, Any] = {"model": self.model, "messages": messages, "tools": tools, "temperature": temperature}
+        msgs = _with_prompt_cache(self.model, messages) if self.is_openrouter else messages
+        body: dict[str, Any] = {"model": self.model, "messages": msgs, "tools": tools, "temperature": temperature}
         if max_tokens:
             body["max_tokens"] = max_tokens
         if tool_choice:
@@ -525,6 +547,7 @@ class MockLLMProvider:
         max_repair_attempts: int = 1,
         images: Sequence[ImageInput] = (),
         check: Check | None = None,
+        max_tokens: int | None = None,
     ) -> LLMResult:
         name = schema_name or schema.__name__
         self.calls.append({"schema": name, "system": system, "user": user, "images": len(images)})
@@ -580,6 +603,7 @@ class LocalOllamaProvider:
         max_repair_attempts: int = 1,
         images: Sequence[ImageInput] = (),
         check: Check | None = None,
+        max_tokens: int | None = None,
     ) -> LLMResult:
         if self._capability_known and not self._supported:
             raise UnsupportedStructuredOutputError(self.model, detail="이전 호출에서 이미 미지원으로 확인됨")
@@ -592,7 +616,7 @@ class LocalOllamaProvider:
                 {"role": "user", "content": user, **({"images": [im.base64() for im in images]} if images else {})},
             ],
             "format": _strictify(schema.model_json_schema()),
-            "options": {"temperature": temperature},
+            "options": {"temperature": temperature, **({"num_predict": max_tokens} if max_tokens else {})},
             "stream": False,
         }
 

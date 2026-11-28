@@ -75,3 +75,60 @@ def test_usage_summary_aggregates_only_my_recent_calls(db, client):
     assert out["by_source"] == [{"source_id": str(src.id), "filename": "os-ch2.pdf", "calls": 2, "cost_usd": 0.5}]
     assert sum(d["calls"] for d in out["by_day"]) == 5
     assert client.get("/usage?days=0", headers=h).status_code == 422
+
+
+@pytest.mark.db
+def test_judge_questions_switch_to_light_model_after_cap_in_window(db, client, monkeypatch):
+    """질문은 5시간 창마다 판단 모델 답 n번, 그 뒤 가벼운 모델. 판단 모델로 답한 실행만 센다(로비·가벼운 모델 제외)."""
+    from app.agents import usage
+    s = get_settings()
+    monkeypatch.setattr(s, "usage_judge_questions", 2)
+    _h, me = _login(client, db)
+    now = datetime.now(UTC)
+
+    def compose(model, at):
+        db.add(LLMCall(user_id=me.id, agent="t", purpose="assistant_compose", model=model, ok=True, run_id=uuid.uuid4(),
+                       cost_usd=Decimal("0.01"), created_at=at))
+
+    compose(s.llm_model_judge, now - timedelta(hours=7))      # 지난 창 — 세지 않는다
+    compose(s.llm_model_judge, now - timedelta(hours=1))
+    compose(s.llm_model_bulk, now - timedelta(minutes=50))    # 가벼운 모델로 답한 질문 — 세지 않는다
+    db.commit()
+    assert usage.judge_questions(db, me.id)[0] == 1 and usage.question_model(db, me.id)[0] is False
+    compose(s.llm_model_judge, now - timedelta(minutes=10))
+    db.commit()
+    light, reset = usage.question_model(db, me.id)
+    assert light and reset is not None and reset > now
+    lim = usage.limits(db, me.id)
+    assert lim.judge_questions_used == 2 and lim.judge_questions_cap == 2
+    monkeypatch.setattr(s, "usage_limits", False)
+    assert usage.question_model(db, me.id)[0] is False
+
+
+@pytest.mark.db
+def test_assistant_is_blocked_at_limit_and_passes_light_flag(db, client, monkeypatch):
+    from app.agents import assistant
+    from app.schemas import AssistantResponse
+    from tests.test_collections_api import _consent
+    s = get_settings()
+    monkeypatch.setattr(s, "usage_judge_questions", 1)
+    seen = {}
+
+    def fake_run(question, user_id, **kw):
+        seen.update(kw)
+        return AssistantResponse(answer="a", grounded=False, light_model=kw.get("light", False))
+
+    monkeypatch.setattr(assistant, "run", fake_run)
+    h, me = _login(client, db)
+    _consent(client, h)
+    assert client.post("/assistant", json={"question": "q"}, headers=h).json()["light_model"] is False
+    db.add(LLMCall(user_id=me.id, agent="t", purpose="assistant_compose", model=s.llm_model_judge, ok=True, run_id=uuid.uuid4(),
+                   cost_usd=Decimal("0.01")))
+    db.commit()
+    assert client.post("/assistant", json={"question": "q"}, headers=h).json()["light_model"] is True
+    assert seen["light"] and seen["light_resets_at"] is not None
+    db.add(LLMCall(user_id=me.id, agent="x", purpose="x", model="m", ok=True, cost_usd=s.usage_window_usd))
+    db.commit()
+    for path in ("/assistant", "/assistant/stream"):
+        r = client.post(path, json={"question": "q"}, headers=h)
+        assert r.status_code == 429 and r.json()["detail"]["code"] == "usage_limit"

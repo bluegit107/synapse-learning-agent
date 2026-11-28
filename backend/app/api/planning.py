@@ -112,6 +112,23 @@ def learning_assist(
     return planning.learning_assist(db, user.id, tz=tz, days=days)
 
 
+@planning_router.post("/milestones/{milestone_id}/plan", response_model=PlanSuggestionOut, status_code=201)
+def exam_plan(
+    milestone_id: UUID,
+    tz: str = Query(planning.DEFAULT_TZ, max_length=64),
+    db: Session = Depends(get_db), user: User = Depends(current_user),
+) -> PlanSuggestionOut:
+    """시험까지 날짜별 공부 계획을 **제안**으로(코드가 짬, LLM 없음 — P0-2). 할 일은 제안을 승인해야 생긴다."""
+    try:
+        out = planning.exam_plan_suggestion(db, user.id, milestone_id, tz=tz)
+    except planning.NotFound:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "milestone not found") from None
+    except planning.NoScope as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
+    db.commit()
+    return out
+
+
 # --- 제안 큐(0040) — 에이전트가 낸 제안을 사용자가 승인·무시한다(HITL). 승인만이 할 일을 만든다 ---------------
 
 @planning_router.get("/suggestions", response_model=list[PlanSuggestionOut])

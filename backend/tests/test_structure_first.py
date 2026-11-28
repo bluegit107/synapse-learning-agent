@@ -1,30 +1,14 @@
-"""구조 우선 + 승격 게이트의 순수 함수들(~0027) — DB·네트워크 없이 돈다."""
+"""구조 우선·용어 후보·비용 추정의 순수 함수들(~0025) — DB·네트워크 없이 돈다."""
 import uuid
 
 import numpy as np
 
 from app.core import cost
+from app.core.candidates import AtomInput, collect_candidates
 from app.core.chunking import split_markdown
 from app.core.extract import extract_keyword_candidates
 from app.core.hierarchy import StructurePlacement, structure_partition
 from app.core.normalize import norm_key, singularize
-from app.core.promotion import (
-    AtomInput,
-    card_targets,
-    collect_candidates,
-    effective_threshold,
-    promote,
-    title_key_sets,
-)
-from app.core.relations import (
-    ConceptOccurrence,
-    Pair,
-    Placement,
-    check_part_of,
-    cooccurring_pairs,
-    make_batches,
-    orient,
-)
 from app.core.structure import assign_section, build_sections, skeleton, text_density
 
 # --- 표기 정규화 -------------------------------------------------------
@@ -84,37 +68,6 @@ def test_doc_frequency_counts_body_occurrences_across_atoms_after_normalization(
     assert child.display.lower() == "child process"
 
 
-def test_gate_promotes_frequent_or_heading_terms_and_drops_one_offs():
-    cands = collect_candidates(_atoms(), headings=["Processes", "Zombie Process"])
-    promoted = {p.key: p for p in promote(cands, threshold=3, total_atoms=6)}
-    assert norm_key("child process") in promoted and promoted[norm_key("child process")].reason == "frequency"
-    assert norm_key("Kinross, Scotland") not in promoted      # 한 번 나오는 예시 지명
-    assert all(p.doc_freq >= 2 or p.reason != "heading" for p in promoted.values())
-
-
-def test_pinned_terms_are_promoted_regardless_of_frequency():
-    cands = collect_candidates(_atoms(), headings=[], forced=["Zombie Processes"])
-    key = norm_key("zombie process")
-    assert cands[key].doc_freq == 1
-    got = promote(cands, threshold=99, pinned={key}, total_atoms=6)
-    assert [(p.key, p.reason) for p in got] == [(key, "user")]
-
-
-def test_effective_threshold_scales_down_for_small_corpora():
-    assert effective_threshold(5, 20) == 2
-    assert effective_threshold(5, 40) == 4
-    assert effective_threshold(5, 90) == 5      # 강의 한 개(원자문서 수십~백 개)는 설정값 그대로
-    assert effective_threshold(3, 5000) == 3
-
-
-def test_card_targets_are_anchor_atoms_not_every_mention():
-    cands = collect_candidates(_atoms(), headings=[])
-    promoted = promote(cands, threshold=3, total_atoms=6)
-    targets = card_targets(promoted, title_key_sets(_atoms()), per_concept=1)
-    mentioned = {i for p in promoted for i in p.atom_indices}
-    assert targets <= mentioned and len(targets) <= len(promoted)
-
-
 # --- 구조 스켈레톤 ---------------------------------------------------------------------
 
 def test_sections_follow_headings_and_skeleton_nests():
@@ -143,57 +96,21 @@ def test_text_density_flags_scanned_pdfs():
 
 # --- 비용 추정 --------------------------------------------------------------------------
 
-def test_fit_to_cap_raises_threshold_until_under_cap():
-    unit = cost.UnitCosts(decompose=0.001, relate=0.01, card=0.002, embed_atom=0.0)
-    curve = {5: cost.GateOutcome(400, 400, 3000), 6: cost.GateOutcome(200, 200, 900), 7: cost.GateOutcome(50, 50, 60)}
-    base = cost.plan(100, 700, curve[5], unit, 5)
-    fitted = cost.fit_to_cap(100, 700, curve, unit, 5, cap_usd=base.usd / 2)
-    assert fitted.threshold > 5 and fitted.raised_from == 5 and fitted.usd <= base.usd / 2 and fitted.fits_cap
-
-
-def test_fit_to_cap_reports_when_nothing_fits():
-    unit = cost.UnitCosts(decompose=1.0, relate=0.0, card=0.0, embed_atom=0.0)
-    curve = {5: cost.GateOutcome(1, 1, 0), 6: cost.GateOutcome(0, 0, 0)}
-    p = cost.fit_to_cap(10, 10, curve, unit, 5, cap_usd=1.0)   # 분해만으로 $10
-    assert not p.fits_cap
+def test_cost_plan_counts_one_card_call_per_concept_and_flags_cap():
+    """개념 수는 원자문서 수에 완만하게 늘고(실측 160~424개 → 22~35개), 카드는 개념마다 호출 1회(DECISIONS 0054) — 장수는 개념 × 1.6."""
+    assert cost.estimate_concepts(30) == 12 and cost.estimate_concepts(424) == 36 and cost.estimate_concepts(5000) == 45
+    assert cost.estimate_concepts(3) == 3                       # 원자문서보다 많을 수 없다
+    unit = cost.UnitCosts(card=0.002, embed_atom=0.0)
+    p = cost.plan(10, 160, unit, cap_usd=1.0)
+    assert p.concepts == 20 and p.cards == 32 and abs(p.usd - 20 * 0.002) < 1e-9 and p.fits_cap
+    assert cost.plan(10, 5000, unit, cap_usd=1.0).concepts == 45
+    assert not cost.plan(10, 100, unit, cap_usd=0.01).fits_cap   # 개념 16개 × $0.002
 
 
 def test_unit_costs_use_history_over_defaults():
-    hist = {"decompose": (1000.0, 1000.0)}
+    hist = {"concept_cards": (1000.0, 1000.0)}   # 개념 1개의 카드 호출 실측 평균
     u = cost.unit_costs("google/gemini-2.5-flash", "bge-m3", hist)
-    assert abs(u.decompose - (1000 * 0.30 + 1000 * 2.50) / 1e6) < 1e-12
-
-
-# --- 관계 쌍·배치·방향 -------------------------------------------------------------------
-
-def test_pairs_put_earlier_concept_as_a_for_requires_hypothesis():
-    occ = [ConceptOccurrence("thread", "thread", (5, 6, 9)), ConceptOccurrence("process", "process", (1, 5, 6))]
-    pairs = cooccurring_pairs(occ)
-    assert pairs == [Pair("process", "thread", (5, 6), 2)]      # process가 먼저 소개됨 → "thread REQUIRES process"
-    assert orient(pairs[0], "REQUIRES", subject_is_a=False) == ("thread", "process")
-    assert orient(pairs[0], "RELATED_TO", subject_is_a=False) == ("process", "thread")  # 대칭 관계는 고정 방향
-
-
-def test_batches_respect_pair_and_token_budgets():
-    occ = [ConceptOccurrence(f"c{i}", f"c{i}", (0, 1)) for i in range(12)]
-    pairs = cooccurring_pairs(occ, budget=66)
-    batches = make_batches(pairs, {0: 500, 1: 500})
-    assert sum(len(b.pairs) for b in batches) == len(pairs)
-    assert all(len(b.pairs) <= 30 for b in batches)
-
-
-def test_part_of_check_flips_when_headings_nest_the_other_way():
-    process = Placement(heading_paths=(("Processes",),), atom_paths=(("Processes",), ("Processes", "States")))
-    running = Placement(heading_paths=(("Processes", "States: Running"),), atom_paths=(("Processes", "States: Running"),))
-    assert check_part_of(child=running, parent=process) == "consistent"
-    assert check_part_of(child=process, parent=running) == "flipped"      # "process PART_OF Running" — 뒤집는다
-
-
-def test_part_of_check_queues_body_only_contradiction_and_leaves_unknown_alone():
-    shell = Placement(heading_paths=(("Shell",),), atom_paths=(("Shell",),))
-    fg = Placement(heading_paths=(), atom_paths=(("Shell",), ("Shell",)))
-    assert check_part_of(child=shell, parent=fg) == "conflict"
-    assert check_part_of(child=Placement((), ()), parent=Placement((), ())) == "unverified"
+    assert abs(u.card - (1000 * 0.30 + 1000 * 2.50) / 1e6) < 1e-12
 
 
 # --- 구조 우선 계층 --------------------------------------------------------------------

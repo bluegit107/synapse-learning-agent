@@ -36,9 +36,11 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--account", required=True, help="계정 이메일 앞부분(예: domain-v2)")
     ap.add_argument("--limit", type=int, default=0, help="앞에서 n건만(0 = 전부)")
+    ap.add_argument("--ids", nargs="*", help="이 문항만(예: o4 d6 — 고친 뒤 실패 건 재측정)")
     a = ap.parse_args()
     cases = [json.loads(x) for x in (ROOT / "eval/outside_cases.jsonl").read_text().splitlines() if x.strip()]
     cases = cases[: a.limit] if a.limit else cases
+    cases = [c for c in cases if c["id"] in a.ids] if a.ids else cases
     db = SessionLocal()
     uid = db.execute(select(User.id).where(User.email.like(f"{a.account}%"))).scalar_one()
     rows, raw = [], []

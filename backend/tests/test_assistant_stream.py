@@ -8,7 +8,7 @@ import uuid
 from fastapi.testclient import TestClient
 
 from app.agents import assistant
-from app.agents.qa import NO_GROUNDING_MESSAGE
+from app.agents.assistant import NO_GROUNDING_MESSAGE
 from app.config import get_settings
 from app.core.llm import MockLLMProvider, ToolCall
 from app.main import app

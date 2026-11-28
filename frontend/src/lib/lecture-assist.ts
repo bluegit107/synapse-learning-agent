@@ -42,13 +42,12 @@ export const NOTE_X = 0.68;
 const NOTE_H = 0.11; // 도우미 메모는 접힌 한 줄(시각 + 앞부분) 높이 — 72% 배율 쪽에서도 겹치지 않는 간격(2026-11-01 실측)
 
 export function placeNote(lineTop: number | null, others: { x: number; y: number }[], fallbackY = 0.06): { x: number; y: number } {
-  let y = Math.max(0.02, Math.min(0.9, lineTop ?? fallbackY));
-  for (let guard = 0; guard < 12; guard++) {
-    const clash = others.some((o) => Math.abs(o.x - NOTE_X) < 0.25 && Math.abs(o.y - y) < NOTE_H);
-    if (!clash) break;
-    y = Math.min(0.9, y + NOTE_H);
-  }
-  return { x: NOTE_X, y };
+  const want = Math.max(0.02, Math.min(0.9, lineTop ?? fallbackY));
+  const free = (y: number) => !others.some((o) => Math.abs(o.x - NOTE_X) < 0.25 && Math.abs(o.y - y) < NOTE_H);
+  // 원하는 높이에서 아래로, 바닥(0.9)까지 막히면 맨 위부터 다시 — 쪽이 차면 0.9에 겹겹이 쌓였다(11-16 재생)
+  for (let y = want; y <= 0.9 + 1e-9; y += NOTE_H) if (free(y)) return { x: NOTE_X, y: Math.round(y * 1000) / 1000 };
+  for (let y = 0.02; y < want; y += NOTE_H) if (free(y)) return { x: NOTE_X, y: Math.round(y * 1000) / 1000 };
+  return { x: NOTE_X, y: want }; // 쪽이 꽉 찼다 — 원하는 자리에 겹친다(펼치면 읽힌다)
 }
 
 // 강조 단서 — 교수님이 "이건 시험에 나와요", "중요합니다", "과제는…", "the advantage is" 같은 말을 할 때.

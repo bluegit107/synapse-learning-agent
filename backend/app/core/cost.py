@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 DEFAULT_PRICES: dict[str, tuple[float, float]] = {
     "google/gemini-2.5-flash": (0.30, 2.50),
     "anthropic/claude-sonnet-4.5": (3.0, 15.0),
+    "anthropic/claude-haiku-4.5": (1.0, 5.0),     # 개념 지도 모델 A/B 후보(11-28) — Anthropic 공시 단가
     "bge-m3": (0.01, 0.0),
     "baai/bge-m3": (0.01, 0.0),
 }
@@ -24,9 +25,10 @@ CHARS_PER_ATOM = 300
 
 # 2026-09-25 실측 평균(강의 PDF 11개, llm_calls) — 과거 기록이 없을 때만 쓴다. (평균 입력, 평균 출력) 토큰
 DEFAULT_TOKENS: dict[str, tuple[int, int]] = {
-    "decompose": (836, 676),
-    "relate": (2600, 700),        # 새 호출 종류 — 첫 실측 전까지는 분해 호출 3배 규모로 가정
-    "generate_card": (520, 260),  # 번역 레이어 출력만큼 기존 437/108보다 크게 잡는다
+    "generate_card": (520, 260),  # 언어 표현 카드 1장(원자문서 1개) — 번역 레이어 출력 포함
+    # 개념 1개의 카드 호출(core 2·support 1장) — 2026-11-21 A/B 실측 입력 1,060 / 출력 213(번역 없이). 번역을 받으면 출력이 대략 두 배
+    "concept_cards": (1100, 420),
+    "concept_explain": (1100, 360),   # 개념 1개의 쉬운 설명(core/explain) — 2026-11-21 A/B 실측 평균
     "vision_page": (1800, 900),
     "doc_profile": (4500, 900),
     "quiz_item": (700, 260),      # 스튜디오 퀴즈 1문항(원문 조각 + 프롬프트 몫 / 풀이·문제·보기 4개) — 첫 실측 전 가정
@@ -35,17 +37,19 @@ DEFAULT_TOKENS: dict[str, tuple[int, int]] = {
 EMBED_TOKENS_PER_ATOM = 250
 # 실측 비율(원자문서 718 / 섹션 461 / 청크 143)
 DEFAULT_ATOMS_PER_SECTION = 1.56
-# 배치당 쌍 수 상한은 30이지만 근거 토큰 상한(3,500) 때문에 실제로는 평균 약 15쌍이 들어간다(도메인 문서 4개 실측 10~26)
-PAIRS_PER_BATCH = 15
+# 개념 지도 개념 수 어림 — 실측(강의·도메인 문서 5개, 2026-11-16): 원자문서 160~424개에 개념 22~35개.
+# 개념 수는 원자문서 수에 거의 비례하지 않는다(지도는 문서 전체를 몇십 개 개념으로 묶는다) → 10 + 원자문서/16, 상한 45
+CONCEPTS_BASE, ATOMS_PER_EXTRA_CONCEPT, MAX_CONCEPTS = 10, 16, 45
+# 개념 하나의 카드 수 평균 — core 2·support 1, 실측(A/B 2026-11-21) 통과·중복 거름 뒤 1.5~1.7
+CARDS_PER_CONCEPT = 1.6
 
 
 @dataclass(frozen=True)
 class UnitCosts:
-    """호출 1회당 추정 비용(USD)."""
-    decompose: float
-    relate: float
+    """호출 1회당 추정 비용(USD). card = 개념 1개의 카드 호출, explain = 개념 1개의 쉬운 설명."""
     card: float
     embed_atom: float
+    explain: float = 0.0
 
 
 def call_cost(tokens: tuple[float, float], model: str, prices: dict[str, tuple[float, float]] | None = None) -> float:
@@ -62,70 +66,38 @@ def unit_costs(
     """history: purpose → (평균 입력 토큰, 평균 출력 토큰). 없는 purpose는 DEFAULT_TOKENS."""
     h = {**DEFAULT_TOKENS, **(history or {})}
     return UnitCosts(
-        decompose=call_cost(h["decompose"], cheap_model, prices),
-        relate=call_cost(h["relate"], cheap_model, prices),
-        card=call_cost(h["generate_card"], cheap_model, prices),
+        card=call_cost(h["concept_cards"], cheap_model, prices),
+        explain=call_cost(h["concept_explain"], cheap_model, prices),
         embed_atom=call_cost((EMBED_TOKENS_PER_ATOM * 2, 0), embed_model, prices),  # 본문 1회 + 카드 답 검증 1회
     )
 
 
-@dataclass(frozen=True)
-class GateOutcome:
-    """임계치 하나에서의 승격 결과 규모 — 비용은 이것에 비례한다."""
-    promoted: int
-    card_atoms: int       # 승격 개념이 하나라도 나오는 원자문서 수(= 카드 생성 대상)
-    pairs: int            # 같은 원자문서에 함께 나오는 승격 개념 쌍 수(= 관계 판정 대상)
+def estimate_concepts(atoms: int) -> int:
+    return max(1, min(atoms, MAX_CONCEPTS, round(CONCEPTS_BASE + atoms / ATOMS_PER_EXTRA_CONCEPT)))
 
 
 @dataclass
 class CostPlan:
-    threshold: int
     chunks: int
     atoms: int
-    promoted: int
-    card_atoms: int
-    relation_batches: int
+    concepts: int          # 개념 지도 개념 수 어림
+    cards: int             # 카드 수 어림(개념 × 1.6) — 카드는 첫 처리('ready') 뒤에 만든다(DECISIONS 0054)
     usd: float
     breakdown: dict[str, float] = field(default_factory=dict)
-    raised_from: int | None = None     # 상한 때문에 임계치를 올렸으면 원래 값
     fits_cap: bool = True
 
     def as_dict(self) -> dict:
         return {
-            "threshold": self.threshold, "chunks": self.chunks, "atoms": self.atoms, "promoted": self.promoted,
-            "card_atoms": self.card_atoms, "relation_batches": self.relation_batches,
+            "chunks": self.chunks, "atoms": self.atoms, "concepts": self.concepts, "cards": self.cards,
             "usd": round(self.usd, 4), "breakdown": {k: round(v, 4) for k, v in self.breakdown.items()},
-            "raised_from": self.raised_from, "fits_cap": self.fits_cap,
+            "fits_cap": self.fits_cap,
         }
 
 
-def plan(chunks: int, atoms: int, gate: GateOutcome, unit: UnitCosts, threshold: int) -> CostPlan:
-    batches = -(-gate.pairs // PAIRS_PER_BATCH) if gate.pairs else 0
-    breakdown = {
-        "decompose": chunks * unit.decompose,
-        "relate": batches * unit.relate,
-        "cards": gate.card_atoms * unit.card,
-        "embed": atoms * unit.embed_atom,
-    }
-    return CostPlan(threshold, chunks, atoms, gate.promoted, gate.card_atoms, batches, sum(breakdown.values()), breakdown)
-
-
-def fit_to_cap(
-    chunks: int, atoms: int, curve: dict[int, GateOutcome], unit: UnitCosts, threshold: int, cap_usd: float | None,
-) -> CostPlan:
-    """임계치 threshold에서 추정하고, 상한을 넘으면 넘지 않는 가장 낮은 임계치로 올린다.
-    어떤 임계치로도 못 맞추면(분해 비용만으로 초과 등) 가장 높은 임계치의 계획을 fits_cap=False로 돌려준다 —
-    그때는 호출자가 사용자에게 재확인을 받아야 한다."""
-    base = plan(chunks, atoms, curve.get(threshold, GateOutcome(0, 0, 0)), unit, threshold)
-    if cap_usd is None or base.usd <= cap_usd:
-        return base
-    for t in sorted(k for k in curve if k > threshold):
-        p = plan(chunks, atoms, curve[t], unit, t)
-        if p.usd <= cap_usd:
-            p.raised_from = threshold
-            return p
-    highest = max(curve) if curve else threshold
-    p = plan(chunks, atoms, curve.get(highest, GateOutcome(0, 0, 0)), unit, highest)
-    p.raised_from = threshold if highest != threshold else None
-    p.fits_cap = False
-    return p
+def plan(chunks: int, atoms: int, unit: UnitCosts, cap_usd: float | None) -> CostPlan:
+    """카드·설명·임베딩 몫(개념마다 카드 1회 + 설명 1회 — 둘 다 'ready' 뒤에 만든다). 개념 지도·문서 프로필·쪽 비전 몫은
+    호출자가 더한다(judge·vision 단가가 따로다). 넘으면 확인을 받는다(맞출 손잡이가 없다)."""
+    concepts = estimate_concepts(atoms)
+    breakdown = {"cards": concepts * unit.card, "explain": concepts * unit.explain, "embed": atoms * unit.embed_atom}   # 원자문서는 원문 구간이라 LLM 몫이 없다
+    usd = sum(breakdown.values())
+    return CostPlan(chunks, atoms, concepts, round(concepts * CARDS_PER_CONCEPT), usd, breakdown, cap_usd is None or usd <= cap_usd)

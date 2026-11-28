@@ -1,12 +1,25 @@
-// 노트북 가운데 칸의 문서 보기로 가는 주소. 노트북 밖(원자문서·문서 관리·질문 페이지)에서 쓴다.
-// 노트북 안에서는 페이지를 옮기지 않고 Workspace의 openSource/openDoc을 부른다.
-export function mapHref(sourceId: string): string {
-  return `/library?doc=${sourceId}&view=map`;
+// 노트북 밖 화면에서 원문·지도·개념으로 가는 주소 — 모두 /open을 거쳐 그 자료가 든 노트북으로 간다(app/(app)/open).
+// 노트북 안에서는 주소를 쓰지 않고 useNotebookNav()로 노트북 탭을 연다. 옛 서재(/library)·원자문서(/atomics)로는 보내지 않는다(2026-11-17).
+function openHref(q: Record<string, string | number | null | undefined>): string {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(q)) if (v !== null && v !== undefined && v !== "") p.set(k, String(v));
+  return `/open?${p}`;
 }
 
-export function readerHref(sourceId: string, page?: number | null, atomicId?: string | null): string {
-  const q = new URLSearchParams({ doc: sourceId, view: "reader" });
-  if (page) q.set("page", String(page));
-  if (atomicId) q.set("atom", atomicId); // 하이라이트할 원문 조각은 이 원자문서에서 가져온다
-  return `/library?${q}`;
+export function mapHref(sourceId: string): string {
+  return openHref({ doc: sourceId, view: "map" });
+}
+
+export function readerHref(sourceId: string, page?: number | null): string {
+  return openHref({ doc: sourceId, page });
+}
+
+/** 원자문서 → 그 원문 쪽 */
+export function atomHref(atomicId: string): string {
+  return openHref({ atom: atomicId });
+}
+
+/** 개념 → 그 개념이 나온 자료의 노트북 관계망 */
+export function conceptHref(entityId: string): string {
+  return openHref({ node: entityId });
 }

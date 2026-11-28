@@ -1,12 +1,11 @@
 """설정. 비밀값은 코드에 두지 않는다.
 
-추론(LLM·임베딩·재랭킹)은 OpenRouter 매니지드 단일 경로다.
-`ollama_base_url`/`llamacpp_base_url`은 지우지 않고 남겨둔다 — 나중에 원가 절감이 필요해지면
-`EMBEDDING_PROVIDER=ollama`/`RERANK_PROVIDER=llamacpp`로 설정만 바꿔 되돌릴 수 있게.
+추론(LLM·임베딩)은 OpenRouter 매니지드 경로가 기본이다. 재랭커는 2026-11-16에 지웠다(0051).
+`ollama_base_url`은 `EMBEDDING_PROVIDER=ollama`로 되돌릴 때 쓴다.
 """
 from functools import lru_cache
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated
 
 from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode
@@ -85,8 +84,6 @@ class Settings(BaseSettings):
     embedding_model: str = "bge-m3"
     embedding_base_url: str = ""                   # embedding_provider=local일 때 …/v1 (예: http://192.168.0.20:11434/v1)
 
-    rerank_provider: str = "openrouter"            # openrouter(기본) | llamacpp(향후 원가 절감용) | none
-    rerank_model: str = "cohere/rerank-v3.5"       # OpenRouter는 BGE 계열 리랭커를 서빙하지 않는다
 
     # --- 웹 검색·OCR 포트. 실제 공급자 구현은 각 단계에서 고른다(웹 검색: 4단계, OCR: 2단계) ---
     web_search_provider: str = "none"              # none(끔) | mock | openrouter(같은 키, Exa — 외부 전송)
@@ -101,11 +98,8 @@ class Settings(BaseSettings):
     # 실서비스에서는 끈다(수업 음성 원본 보관은 동의·보존 정책이 정해진 뒤)
     stt_keep_audio: bool = False
 
-    # 아래 둘은 embedding_provider=ollama / rerank_provider=llamacpp로 되돌릴 때만 쓰인다.
-    # 지금(기본 openrouter 경로)은 미사용 — 필드를 지우지 않는 이유는 원가 절감 재검토 시
-    # 이 프롬프트를 다시 쓸 필요 없이 설정만 바꾸면 되게 하기 위함이다.
+    # embedding_provider=ollama로 되돌릴 때만 쓰인다(원가 절감 재검토용)
     ollama_base_url: str = "http://localhost:11434"
-    llamacpp_base_url: str = "http://localhost:8081"
 
     # --- 테스트용 전면 mock 스위치 ---
     # MOCK_MODE=1이면 OpenRouter 키를 비우고 LLM·임베딩·재랭킹을 전부 네트워크 없는 mock으로 바꾼다.
@@ -131,6 +125,28 @@ class Settings(BaseSettings):
     # 공개 시연(임시 터널, dev-up.sh PUBLIC=1): API 문서(/docs·/openapi.json)를 닫고, 자리표시자 JWT 시크릿이면 기동을 막는다.
     # 개발 모드(ENVIRONMENT=development)라도 바깥에 열리는 순간은 운영과 같은 최소 방어가 필요하다(코드 리뷰 2026-10-12)
     public_demo: bool = False
+    # 이용 코드(alembic 0030, agents/access): 계정은 누구나 만들지만 코드를 등록한 계정만 기능을 쓴다.
+    # auto = 개발 환경 밖에서 켠다(운영·공개 시연), on/off로 강제. 켜면 인증 라우터를 뺀 모든 API가 403 access_required.
+    access_gate: str = "auto"
+    # 가입 남용 방어 — 하루(UTC) 새 계정 수 상한(0 = 없음)과 같은 주소에서 한 시간에 만들 수 있는 계정 수.
+    registration_daily_cap: int = 100
+    registration_per_ip_hour: int = 5
+    # 프록시(Cloudflare 터널·Vercel) 뒤에서 실제 접속 주소를 CF-Connecting-IP·X-Forwarded-For에서 읽는다.
+    # 백엔드가 인터넷에 직접 열려 있으면 켜지 않는다(헤더를 꾸며 주소 제한을 피할 수 있다).
+    trust_proxy_headers: bool = False
+    # 서비스 전체의 하루(UTC) LLM 비용 상한(USD, llm_calls 합). 닿으면 새 처리·질문·생성을 429로 막는다(열람·복습은 된다). 0 = 없음
+    global_daily_usd: float = 0.0
+    # 사용자 피드백 계정(쉼표로 여럿) — 관리 화면(admin, 읽기 전용)을 연다. 비우면 아무도 못 연다(-8)
+    admin_emails: str = ""
+
+    def is_admin(self, email: str | None) -> bool:
+        admins = {e.strip().lower() for e in self.admin_emails.split(",") if e.strip()}
+        return bool(email) and email.strip().lower() in admins
+
+    def access_gate_enabled(self) -> bool:
+        if self.access_gate in ("on", "off"):
+            return self.access_gate == "on"
+        return self.environment != "development"
 
     def password_auth_enabled(self) -> bool:
         if self.password_auth in ("on", "off"):
@@ -141,7 +157,8 @@ class Settings(BaseSettings):
         return bool(self.google_client_id and self.google_client_secret)
 
     # --- 제3자 전송 동의 — 동의 문구가 바뀌면 이 버전을 올린다. 사용자는 새 버전에 다시 동의해야 한다 ---
-    consent_version: str = "2026-09-27"
+    # 2026-11-28: 보내는 것에 녹음 음성·족보 글·출제 경향 메모·웹 검색어를 더하고 시기·방법·보관을 적었다(법·정책 검토) — 다시 동의
+    consent_version: str = "2026-11-28"
 
     # --- 구조 우선 + 승격 게이트 ---
     # 핵심 개념 승격 임계치: 이 수 이상의 원자문서에 나오는 후보(또는 제목·목차에 나오는 후보, 수동 지정)만 개념 노드가 된다.
@@ -151,11 +168,6 @@ class Settings(BaseSettings):
     ingest_cost_cap_usd: float | None = 1.0
     # 구조 파싱 직후(과금 전) 추정 비용을 보여주고 사용자 확인을 받는다. 끄면 경고·상한 초과일 때만 멈춘다.
     ingest_require_confirmation: bool = True
-    # 원자문서 만들기: spans = 원문 구간 그대로(LLM 없음), llm = 청크마다 LLM이 다시 씀(v1 방식).
-    # 개념은 ④ 맵-리듀스가 원문 전문을 읽고 뽑으므로 분해 단계 LLM이 필요 없다(2026-10-28부터 기본 spans).
-    ingest_atomize: Literal["llm", "spans"] = "spans"
-    # 개념 지도: map = 절마다 원문 + 기존 개념 목록 → 리듀스 1회(judge), single = 예전 S1(원자문서 앞부분을 한 번에)
-    ingest_concepts: Literal["single", "map"] = "map"
     # 문서 프로필: judge 역할 1회. 끄면 프롬프트에 프로필 블록이 없다(예전과 같다)
     ingest_doc_profile: bool = True
     # 카드 표시용 번역 언어. 원자문서 언어가 이것과 다를 때만 번역을 함께 받는다. 빈 값이면 번역 안 함.
@@ -179,6 +191,8 @@ class Settings(BaseSettings):
     usage_limits: bool = True
     usage_window_usd: float = 1.0
     usage_week_usd: float = 4.0
+    # 질문은 5시간 창마다 판단 모델 답 n번, 그 뒤는 가벼운 모델(구독 서비스처럼). 0이면 늘 판단 모델
+    usage_judge_questions: int = 10
     # 모델 단가 덮어쓰기(JSON: {"model": [입력, 출력] USD/1M 토큰}). 비우면 core/cost.DEFAULT_PRICES
     llm_prices_json: str = ""
 
@@ -213,13 +227,13 @@ class Settings(BaseSettings):
         return None
 
     def ai_processing_local(self) -> bool:
-        """모든 AI 역할(LLM 판단·대량, 임베딩, 재랭커, 웹 검색, OCR)이 이 서버가 지정한 로컬 구현으로만 가는가 — 외부 전송 0.
+        """모든 AI 역할(LLM 판단·대량, 임베딩, 웹 검색, OCR)이 이 서버가 지정한 로컬 구현으로만 가는가 — 외부 전송 0.
         동의 문구·버전이 이것으로 갈린다: 로컬에서 받은 동의는 외부 전송 설정으로 바뀌면 효력이 없다.
         vision 역할은 쪽 전사가 외부로 갈 때(vision_route() == "cloud")만 외부 전송으로 센다."""
         if self.mock_mode or self.llm_provider == "mock":
             return True
         llm_local = self.llm_provider == "ollama_local" or (bool(self.llm_base_url_bulk) and bool(self.llm_base_url_judge))
-        return (llm_local and self.embedding_provider in ("local", "ollama", "mock") and self.rerank_provider in ("none", "llamacpp")
+        return (llm_local and self.embedding_provider in ("local", "ollama", "mock")
                 and self.web_search_provider in ("none", "mock") and self.ocr_provider in ("none", "mock")
                 and self.stt_provider in ("none", "mock")
                 and self.vision_route() != "cloud")
@@ -233,9 +247,6 @@ class Settings(BaseSettings):
             self.openrouter_api_key = ""
             self.llm_provider = "mock"
             self.embedding_provider = "mock"
-            self.ingest_atomize = "spans"   # mock 분해도 원문 문단을 그대로 썼다 — 같은 결과를 LLM 없이
-            self.ingest_concepts = "map"     # mock 규칙 응답이 있는 경로(core/mock_llm) — 골격 단계까지 키 없이 돈다
-            self.rerank_provider = "none"
             self.web_search_provider = "mock"
             self.ocr_provider = "mock"
             self.stt_provider = "mock"

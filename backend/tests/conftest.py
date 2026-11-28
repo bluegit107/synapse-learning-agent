@@ -33,7 +33,14 @@ TEST_DATABASE_URL = _test_database_url()
 os.environ["DATABASE_URL"] = TEST_DATABASE_URL
 # .env에 실제 키가 있어도 테스트가 쪽 그림을 유료 비전 모델로 보내지 않게 — 비전 테스트는 vision_route를 직접 바꾼다
 os.environ["VISION_TRANSCRIBE"] = "false"
+# 테스트는 절대 유료 모델을 부르지 않는다 — .env의 실제 키를 비운다(공급자 설정은 그대로라 동의 게이트 등 설정 테스트는 그대로).
+# 기본 LLM을 쓰는 경로는 테스트에서 mock을 넘기거나 llm_provider를 바꾼다. 실수로 부르면 과금 대신 인증 실패로 드러난다.
+# (2026-11-28: 모의고사 API 테스트가 기본 LLM을 그대로 써서 실행마다 OpenRouter를 불렀다 — 약 40회, 추정 $0.3)
+os.environ["OPENROUTER_API_KEY"] = ""
 os.environ["COURSE_INFO_AUTO"] = "false"   # 녹음을 마치면 수업 정보를 뒤에서 뽑는 스레드 — 테스트는 직접 부른다
+# 가입 상한(api/auth)은 테스트가 한 주소에서 계정을 수십 개 만들어도 걸리지 않게 끈다 — 상한 테스트는 직접 켠다
+os.environ["REGISTRATION_PER_IP_HOUR"] = "0"
+os.environ["REGISTRATION_DAILY_CAP"] = "0"
 get_settings.cache_clear()
 
 
@@ -105,10 +112,14 @@ def db(_test_database: list[str]):
     _clear(_test_database)
 
 
+
+
 @pytest.fixture
-def legacy_pipeline(monkeypatch):
-    """v1 처리 경로(청크마다 LLM 분해 + 골격 S1 한 번 호출)를 고정한다 — 그 경로를 검증하던 테스트용.
-    기본값은 문서 처리 v2(원문 구간 원자 + 개념 지도 맵-리듀스, tests/test_concept_map.py)."""
-    s = get_settings()
-    monkeypatch.setattr(s, "ingest_atomize", "llm")
-    monkeypatch.setattr(s, "ingest_concepts", "single")
+def canned_map(monkeypatch):
+    """골격(개념 지도) 추출의 맵-리듀스를 '모델이 SkeletonOut 하나를 낸다'로 바꾼다 — 반영·검수·관계 테스트가 캔드 골격을
+    그대로 쓰게. 예전 S1(한 번 호출) 경로를 지운 뒤(2026-11-16) 그 경로의 캔드 응답을 쓰던 테스트용."""
+    from app.agents import skeleton
+    from app.schemas import SkeletonOut
+
+    monkeypatch.setattr(skeleton, "_map_reduce",
+                        lambda db, src, llm, atoms, items: llm.structured(SkeletonOut, system="", user="", temperature=0.0).parsed)

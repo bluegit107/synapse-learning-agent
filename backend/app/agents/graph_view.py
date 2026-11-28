@@ -26,7 +26,6 @@ from app.core.node_quality import code_like
 from app.core.ontology import part_of_categories, prerequisite_depth
 from app.models import (
     AtomicDocument,
-    ConceptCandidate,
     DocumentSkeleton,
     Mention,
     NodeMetric,
@@ -240,10 +239,6 @@ def build_graph(
     )
     sources_by_node, source_names = _node_sources(db, user_id, candidate_ids)
     atoms_by_node = _node_atoms(db, user_id, candidate_ids)
-    reasons = dict(db.execute(
-        select(ConceptCandidate.entity_id, ConceptCandidate.promoted_reason)
-        .where(ConceptCandidate.user_id == user_id, ConceptCandidate.entity_id.in_(candidate_ids))
-    ).all()) if candidate_ids else {}
     confidence, tiers = {}, {}
     for a, b, p, c, tier in db.execute(
         select(Relation.subject_id, Relation.object_id, Relation.predicate, Relation.confidence, Relation.tier)
@@ -262,7 +257,7 @@ def build_graph(
             category=_category_label(n, cat_ids, nodes, labels),
             source_ids=sorted(sources_by_node.get(n.id, ()), key=str),
             mention_count=len(atoms_by_node.get(n.id, ())), doc_count=len(sources_by_node.get(n.id, ())),
-            promoted_reason=reasons.get(n.id), code_like=code_like(n.name),
+            code_like=code_like(n.name),
         )
         for n in (nodes[i] for i in candidate_ids)
     ]
@@ -294,12 +289,11 @@ def build_graph(
 
 
 def concept_review_counts(db: Session, user_id: UUID, entity_id: UUID) -> tuple[int, int]:
-    """이 개념에 걸린 카드(원자문서가 개념을 언급)의 복습 기록 — (푼 횟수, 맞힌 횟수: 평가 3·4). 측정값만."""
+    """이 개념을 묻는 카드(cards.entity_id)의 복습 기록 — (푼 횟수, 맞힌 횟수: 평가 3·4). 측정값만."""
     row = db.execute(text("""
         SELECT count(*), count(*) FILTER (WHERE rl.rating >= 3)
         FROM review_logs rl JOIN cards c ON c.id = rl.card_id
-        WHERE rl.user_id = :uid
-          AND EXISTS (SELECT 1 FROM mentions m WHERE m.atomic_id = c.atomic_id AND m.entity_id = :eid)
+        WHERE rl.user_id = :uid AND c.entity_id = :eid
     """), {"uid": user_id, "eid": entity_id}).one()
     return int(row[0]), int(row[1])
 

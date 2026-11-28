@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import time
 from pathlib import Path
@@ -14,24 +15,45 @@ from uuid import UUID
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from app.agents._shared import default_llm_provider, default_stt_provider, llm_call_row
+from app.agents._shared import (
+    default_embedding_provider,
+    default_llm_provider,
+    default_stt_provider,
+    llm_call_row,
+    observed_embedding_provider,
+)
 from app.config import get_settings
+from app.core import slide_match
 from app.core.llm import LLMProvider, StructuredOutputError
+from app.core.providers import EmbeddingProvider
 from app.core.stt import STTProvider
-from app.models import Collection, InkPage, PageNote, Recording, SourceDocument, TranscriptSegment
+from app.models import (
+    AtomicDocument,
+    Collection,
+    DocumentPage,
+    InkPage,
+    PageNote,
+    Recording,
+    SourceDocument,
+    TranscriptSegment,
+)
 from app.schemas import LectureNoteOut, PageNoteOut, RecordingOut, SegmentOut
+
+log = logging.getLogger(__name__)
 
 AGENT = "lecture"
 PROMPT_TAIL_CHARS = 300        # 다음 조각 전사에 넣는 직전 글(용어 표기 유지)
 NOTE_CONTEXT_SEGMENTS = 4      # 메모를 만들 때 보는 최근 조각 수
 MAX_INK_BYTES = 2_000_000
+SLIDE_CHARS = 1500             # 메모 프롬프트에 넣는 지금 쪽 글자 상한
 
 NOTE_SYSTEM_PROMPT = (
     "너는 수업을 같이 듣는 조교다. 아래 '최근 녹음'(교수님 말)을 보고, 학생이 보는 쪽 여백에 붙일 메모 하나를 쓴다.\n"
     "- '강조한 말'이 주어지면 그 말이 가리키는 내용에 대해 쓴다(그 앞뒤 설명에서 답을 찾는다). 녹음 전체를 요약하지 않는다.\n"
     "- 우선순위: 과제·시험·공지(날짜, 범위, 제출, 권장·금지 사항) > 교수님이 강조한 정의·핵심·장단점 > 그 밖의 덧붙인 설명.\n"
-    "- note: 한국어, 80자 이내 한두 마디. 슬라이드에 있을 법한 말을 되풀이하지 않는다.\n"
-    "- quote: 그 근거가 된 녹음 문장을 그대로 짧게(바꾸지 않는다, 녹음 언어 그대로).\n"
+    "- note: 한국어, 80자 이내 한두 마디. '지금 쪽 슬라이드'에 이미 적힌 말을 되풀이하지 않는다 — 교수님이 덧붙인 것만.\n"
+    "- quote: 그 근거가 된 녹음 문장을 그대로 짧게(바꾸지 않는다, 녹음 언어 그대로). 비우지 않는다.\n"
+    "- anchor: 메모가 가리키는 '지금 쪽 슬라이드'의 줄 하나를 그대로(슬라이드 언어 그대로). 맞는 줄이 없거나 슬라이드가 없으면 빈칸.\n"
     "- 녹음에 없는 내용을 지어내지 않는다."
 )
 NOTE_MAX_CHARS = 100        # 80자를 부탁하고, 이보다 길면 다시 쓰게 한다(실측: 95자 메모)
@@ -59,7 +81,8 @@ def _own_recording(db: Session, user_id: UUID, recording_id: UUID) -> Recording:
 
 
 def _seg_out(s: TranscriptSegment) -> SegmentOut:
-    return SegmentOut(id=s.id, seq=s.seq, t_start_ms=s.t_start_ms, t_end_ms=s.t_end_ms, text=s.text, page=s.page)
+    return SegmentOut(id=s.id, seq=s.seq, t_start_ms=s.t_start_ms, t_end_ms=s.t_end_ms, text=s.text, page=s.page,
+                      source_id=s.source_id, page_by=s.page_by)
 
 
 def _rec_out(db: Session, r: Recording, *, with_segments: bool = False) -> RecordingOut:
@@ -99,8 +122,10 @@ def get(db: Session, user_id: UUID, recording_id: UUID) -> RecordingOut:
 
 
 def add_chunk(db: Session, user_id: UUID, recording_id: UUID, audio: bytes, mime: str, *, t_start_ms: int, t_end_ms: int,
-              page: int | None, stt: STTProvider | None = None) -> SegmentOut | None:
-    """조각 하나를 전사해 이어 붙인다. 글이 없으면(무음·STT 끔) None — 녹음은 계속된다."""
+              page: int | None, source_id: UUID | None = None, stt: STTProvider | None = None,
+              embedder: EmbeddingProvider | None = None) -> SegmentOut | None:
+    """조각 하나를 전사해 이어 붙인다. 글이 없으면(무음·STT 끔) None — 녹음은 계속된다.
+    page·source_id = 학생이 그때 보던 쪽·자료(없으면 녹음의 자료). 조각이 가리키는 쪽은 _locate가 말 내용으로 다시 찾는다."""
     r = _own_recording(db, user_id, recording_id)
     stt = stt or default_stt_provider()
     if get_settings().stt_keep_audio:
@@ -121,11 +146,52 @@ def add_chunk(db: Session, user_id: UUID, recording_id: UUID, audio: bytes, mime
         db.commit()
         return None
     seq = (db.scalar(select(func.max(TranscriptSegment.seq)).where(TranscriptSegment.recording_id == r.id)) or 0) + 1
+    if source_id is not None:
+        _own_source(db, user_id, source_id)
+    src, pg, by = _locate(db, r, text, source_id, page, embedder)
     seg = TranscriptSegment(recording_id=r.id, user_id=user_id, seq=seq, t_start_ms=t_start_ms, t_end_ms=t_end_ms,
-                            text=text, page=page)
+                            text=text, page=pg, source_id=src, page_by=by)
     db.add(seg)
     db.commit()
     return _seg_out(seg)
+
+
+def _locate(db: Session, r: Recording, text: str, viewed_source: UUID | None, viewed_page: int | None,
+            embedder: EmbeddingProvider | None) -> tuple[UUID | None, int | None, str | None]:
+    """이 조각이 가리키는 (자료, 쪽, 근거) — core/slide_match. 직전 조각과 합친 말을 임베딩해 그 자료의 쪽마다 유사도를 받는다.
+    자료가 없거나 쪽 앵커·임베딩이 없거나 호출이 실패하면 보던 쪽(정밀도 우선 — 모르면 옮기지 않는다)."""
+    src = viewed_source or r.source_id
+    fallback = (src, viewed_page, "view") if viewed_page else (src, None, None)
+    if src is None:
+        return fallback
+    n_pages = db.scalar(select(SourceDocument.page_count).where(SourceDocument.id == src))
+    if not n_pages:
+        return fallback
+    prev = db.scalar(select(TranscriptSegment.text).where(TranscriptSegment.recording_id == r.id)
+                     .order_by(TranscriptSegment.seq.desc()).limit(1)) or ""
+    try:
+        emb = observed_embedding_provider(db, r.user_id, AGENT, embedder or default_embedding_provider(), source_id=src)
+        [q] = emb.embed([f"{prev} {text}".strip()])
+    except Exception:
+        log.warning("slide match embed failed", exc_info=True)
+        return fallback
+    sim = 1 - AtomicDocument.dense.cosine_distance(q)
+    rows = db.execute(select(AtomicDocument.page_start, func.max(sim))
+                      .where(AtomicDocument.source_id == src, AtomicDocument.user_id == r.user_id,
+                             AtomicDocument.page_start.is_not(None), AtomicDocument.dense.is_not(None))
+                      .group_by(AtomicDocument.page_start)).all()
+    if not rows:
+        return fallback
+    floor = min(float(s) for _, s in rows)   # 글이 없는 쪽(그림만)은 가장 낮은 유사도로 — 0이면 확률이 0이 되어 영영 못 간다
+    sims = [floor] * n_pages
+    for p0, s in rows:
+        if 0 <= p0 < n_pages:
+            sims[p0] = float(s)
+    state = r.slide_state if r.slide_state and r.slide_state.get("source_id") == str(src) else None
+    belief = slide_match.step(state["belief"] if state else None, sims)
+    r.slide_state = {"source_id": str(src), "belief": [round(b, 5) for b in belief]}
+    page, by = slide_match.decide(belief, viewed_page)
+    return src, page, by
 
 
 def _keep_audio(recording_id: UUID, audio: bytes, mime: str, t_start_ms: int, t_end_ms: int, page: int | None) -> None:
@@ -241,9 +307,28 @@ def cue_spans(text: str) -> str:
     return " … ".join(text[a:b].strip() for a, b in spans) or text
 
 
-def note_prompt(title: str, page: int | str, heard: str, cue: str | None = None) -> str:
+def note_prompt(title: str, page: int | str, heard: str, cue: str | None = None, slide: str = "") -> str:
     cue_part = f"## 강조한 말\n{cue_spans(cue)}\n\n" if cue else ""
-    return f"자료: {title} · 지금 보는 쪽: {page}\n\n{cue_part}## 최근 녹음\n{heard}\n\n메모를 JSON으로 쓰세요."
+    slide_part = f"## 지금 쪽 슬라이드\n{slide.strip()[:SLIDE_CHARS]}\n\n" if slide.strip() else ""
+    return f"자료: {title} · 지금 보는 쪽: {page}\n\n{slide_part}{cue_part}## 최근 녹음\n{heard}\n\n메모를 JSON으로 쓰세요."
+
+
+def slide_text(db: Session, src: SourceDocument, page: int) -> str:
+    """지금 쪽(1-기준) 슬라이드 글 — 메모가 슬라이드를 되풀이하지 않고, 화면이 메모를 그 줄 옆에 붙이게(11-16 검토: 메모가
+    슬라이드를 못 봐 한국어 메모가 영어 슬라이드 줄을 찾지 못하고 모두 기본 자리에 쌓였다). 비전 전사 쪽이 있으면 그것, 없으면 PDF 글자.
+    읽지 못하면 빈 글(메모는 그대로 만든다)."""
+    i = page - 1
+    vision = db.scalar(select(DocumentPage.text_md).where(DocumentPage.source_id == src.id, DocumentPage.page == i))
+    if vision:
+        return vision
+    if src.file_type != "pdf" or not src.storage_path:
+        return ""
+    try:
+        from app.agents.source_anchor import page_texts  # 지연 import — 파서는 PDF 메모를 만들 때만 필요
+        return next((t for p, t in page_texts(Path(src.storage_path)) if p == i), "")
+    except Exception as exc:  # noqa: BLE001 — 파일이 없거나 깨져도 메모는 만든다
+        log.info("lecture: 슬라이드 글을 읽지 못함 %s: %s", src.id, exc)
+        return ""
 
 
 def note_problem(o: LectureNoteOut, heard: str) -> str | None:
@@ -252,7 +337,9 @@ def note_problem(o: LectureNoteOut, heard: str) -> str | None:
         return "note를 비우지 마라."
     if len(o.note) > NOTE_MAX_CHARS:
         return "note를 80자 이내로 줄여라."
-    if o.quote and not quote_in(o.quote, heard):
+    if not o.quote.strip():
+        return "quote에 근거가 된 녹음 말을 써라."
+    if not quote_in(o.quote, heard):
         return "quote는 '최근 녹음'에 있는 말을 거의 그대로 써라."
     return None
 
@@ -272,7 +359,8 @@ def suggest_note(db: Session, user_id: UUID, recording_id: UUID, source_id: UUID
     heard = " ".join(s.text for s in segs)
     cue = next((s.text for s in segs if s.seq == cue_seq), None)
     llm = llm or default_llm_provider("bulk")
-    user = note_prompt(src.filename, page, heard, cue)
+    slide = slide_text(db, src, page)
+    user = note_prompt(src.filename, page, heard, cue, slide)
     t0 = time.monotonic()
     try:
         res = llm.structured(LectureNoteOut, system=NOTE_SYSTEM_PROMPT, user=user,
@@ -289,6 +377,9 @@ def suggest_note(db: Session, user_id: UUID, recording_id: UUID, source_id: UUID
     out = add_note(db, user_id, source_id, page, 0.68, min(0.9, 0.06 + 0.12 * k), res.parsed.note[:200], kind="agent",
                    recording_id=r.id, t_ms=segs[-1].t_end_ms)
     out.quote = res.parsed.quote.strip() or segs[-1].text   # 자리 잡기용 — 녹음에서 그대로 온 말
+    anchor = res.parsed.anchor.strip()
+    # 슬라이드에 실제로 있는 줄만 넘긴다(지어낸 줄이면 화면이 엉뚱한 데 붙인다) — 없으면 화면은 quote로 찾는다
+    out.anchor = anchor if anchor and slide and quote_in(anchor, slide, 0.8) else None
     return out
 
 

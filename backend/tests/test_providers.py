@@ -5,11 +5,8 @@ import pytest
 
 from app.core.providers import (
     EMBED_DIM,
-    LlamaCppReranker,
-    NoOpReranker,
     OllamaEmbedding,
     OpenRouterEmbedding,
-    OpenRouterReranker,
 )
 
 
@@ -54,22 +51,6 @@ def test_empty_input_makes_no_call():
     assert c.calls == []
 
 
-def test_reranker_sorts_by_score_descending():
-    c = FakeClient({"results": [
-        {"index": 0, "relevance_score": 0.1},
-        {"index": 1, "relevance_score": 0.9},
-        {"index": 2, "relevance_score": 0.5},
-    ]})
-    out = LlamaCppReranker(client=c).rerank("q", ["a", "b", "c"], top_n=2)
-    assert [i for i, _ in out] == [1, 2]
-
-
-def test_noop_reranker_preserves_rrf_order():
-    """재랭커 서버가 없어도 파이프라인이 끝까지 돌아야 한다."""
-    out = NoOpReranker().rerank("q", ["a", "b", "c"], top_n=2)
-    assert [i for i, _ in out] == [0, 1]
-
-
 # --- OpenRouter ---
 
 
@@ -105,14 +86,3 @@ def test_openrouter_embedding_empty_input_makes_no_call():
     assert c.calls == []
 
 
-def test_openrouter_reranker_sorts_by_score_descending():
-    c = FakeClient({"results": [
-        {"index": 0, "relevance_score": 0.1},
-        {"index": 1, "relevance_score": 0.9},
-        {"index": 2, "relevance_score": 0.5},
-    ]})
-    out = OpenRouterReranker(api_key="sk-test", client=c).rerank("q", ["a", "b", "c"], top_n=2)
-    assert [i for i, _ in out] == [1, 2]
-    url, _body, headers = c.calls[0]
-    assert url.endswith("/rerank")
-    assert headers["Authorization"] == "Bearer sk-test"

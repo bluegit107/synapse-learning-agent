@@ -1,10 +1,8 @@
-"""학습 골격 S1 프롬프트·S2 근거 검증과 정답 골격 채점."""
+"""학습 골격 S2 근거 검증·관계와 정답 골격 채점."""
 from app.core.skeleton import (
     AtomItem,
-    OutlineItem,
     appears,
     build_relation_prompt,
-    build_user_prompt,
     concept_budget,
     content_stems,
     grounded,
@@ -150,22 +148,6 @@ def test_overflow_drops_support_and_weakly_grounded_first():
     vs = verify(_sk(cs), atoms, budget=2)
     assert [c.name for c in vs.concepts] == ["pipe", "shared memory"]         # 핵심 먼저, 근거가 많은 것 먼저
     assert sum(1 for _, why in vs.dropped if why.startswith("분량 상한")) == 2
-
-
-def test_prompt_states_size_budget():
-    assert "분량 기준: 원자문서 3개" in build_user_prompt("q.pdf", "quantitative", [], ATOMS, lang="en")
-
-
-def test_prompt_pins_output_language():
-    p = build_user_prompt("q.pdf", "quantitative", [], ATOMS, lang="en")
-    assert "출력 언어: English" in p
-    assert "출력 언어" not in build_user_prompt("k.pdf", "theory", [], ATOMS, lang="ko")
-
-
-def test_prompt_shrinks_snippets_but_keeps_every_title():
-    atoms = [AtomItem(i, f"Title {i}", "x" * 500, i) for i in range(200)]
-    p = build_user_prompt("doc.pdf", "quantitative", [OutlineItem(1, "Lecture 10", 1)], atoms, max_chars=12_000)
-    assert "[A199]" in p and "Title 199" in p and "수리형" in p and len(p) <= 12_000
 
 
 GOLD = {"topics": [{"concepts": [

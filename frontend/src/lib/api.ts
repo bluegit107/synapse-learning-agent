@@ -1,19 +1,25 @@
 // API 클라이언트. access token은 메모리에만 둔다 — localStorage에 안 넣는다.
 // refresh는 httpOnly 쿠키가 자동으로 오간다(credentials: "include").
 import type {
-  AtomicDetailOut,
+  AdminOverviewOut,
+  FeedbackReason,
+  AccessOut,
+  AtomicLocationOut,
   AuthProvidersOut,
   ConsentOut,
-  AtomicSummaryOut,
   CardDue,
   CohortOut,
   CollectionOut,
   LearningAssist,
+  ClassSlot,
   Milestone,
+  MockAttemptOut,
+  MockExamOut,
+  StudioDocKind,
+  StudioDocOut,
   Task,
   TaskInput,
   ConceptLearningOut,
-  ConceptCandidateOut,
   DocProfile,
   ConceptReviewEdit,
   ConceptReviewOut,
@@ -26,7 +32,6 @@ import type {
   GraphResponse,
   IsolatedNodeOut,
   MergeSuggestionOut,
-  QAResponse,
   AssistantResponse,
   AssistantRunDetail,
   AssistantRunPage,
@@ -69,12 +74,37 @@ export function isConsentRequired(err: unknown): boolean {
   return err instanceof ApiError && err.status === 403 && err.message === "consent_required";
 }
 
+// — 사용량 한도에 닿아 막힌 요청(429 usage_limit). 막혔으면 초기화 시각(모르면 ""), 아니면 null
+export function usageLimitResetsAt(err: unknown): string | null {
+  if (!(err instanceof ApiError) || err.status !== 429) return null;
+  try {
+    const d = JSON.parse(err.message) as { code?: string; resets_at?: string | null };
+    return d.code === "usage_limit" ? (d.resets_at ?? "") : null;
+  } catch {
+    return null;
+  }
+}
+
 export class ApiError extends Error {
   status: number;
   constructor(status: number, message: string) {
     super(message);
     this.status = status;
   }
+}
+
+// 이용 코드가 없거나 권한이 끊긴 계정이 기능을 불렀다(403 access_required) — AuthProvider가 계정 상태를 다시 읽어
+// RequireAuth가 코드 입력 화면(/access)으로 보내게 한다. 쓰는 도중 권한이 만료·폐기된 경우가 여기로 온다.
+let onAccessRequired: (() => void) | null = null;
+export function setAccessRequiredHandler(fn: (() => void) | null) {
+  onAccessRequired = fn;
+}
+
+function noteForbidden(res: Response): void {
+  if (res.status !== 403 || !onAccessRequired) return;
+  res.clone().json().then((b) => {
+    if (b?.detail === "access_required") onAccessRequired?.();
+  }, () => {});
 }
 
 // 세션 만료를 AuthProvider에 알리는 콜백 — refresh가 실패하면 user를 비워 /login으로 보낸다.
@@ -122,6 +152,7 @@ async function request<T>(path: string, options: RequestInit = {}, allowRetry = 
     onSessionExpired?.();
   }
 
+  noteForbidden(res);
   if (!res.ok) {
     let detail = res.statusText;
     try {
@@ -233,14 +264,18 @@ function uploadWithProgress(file: File, onProgress: (fraction: number) => void, 
 
 export const api = {
   // --- 인증 ---
-  register: (email: string, password: string, display_name?: string) =>
-    request<TokenResponse>("/auth/register", { method: "POST", body: JSON.stringify({ email, password, display_name }) }),
+  register: (email: string, password: string, display_name?: string, access_code?: string) =>
+    request<TokenResponse>("/auth/register", { method: "POST", body: JSON.stringify({ email, password, display_name, access_code }) }),
   login: (email: string, password: string) =>
     request<TokenResponse>("/auth/login", { method: "POST", body: JSON.stringify({ email, password }) }),
   me: () => request<UserOut>("/auth/me"),
-  updateSettings: (body: { locale?: "ko" | "en" }) =>
+  updateSettings: (body: { locale?: "ko" | "en"; requested_plan?: "beta" | "plus" | "pro" }) =>
     request<UserOut>("/auth/settings", { method: "PATCH", body: JSON.stringify(body) }),
+  // 이용 코드 등록(alembic 0030) — 틀리면 400 invalid_access_code, 너무 많이 틀리면 429
+  redeemAccess: (code: string) => request<AccessOut>("/auth/access/redeem", { method: "POST", body: JSON.stringify({ code }) }),
   logout: () => request<void>("/auth/logout", { method: "POST" }),
+  // 계정 삭제(개인정보 보호법 제36조, 11-28) — 이메일을 다시 써서 확인. 되돌릴 수 없다
+  deleteAccount: (confirmEmail: string) => request<void>("/auth/me", { method: "DELETE", body: JSON.stringify({ confirm_email: confirmEmail }) }),
   silentRefresh: tryRefresh,
   providers: () => request<AuthProvidersOut>("/auth/providers"),
   // 구글 로그인은 fetch가 아니라 페이지 이동이다 — 백엔드가 구글로 보내고, 돌아오면 refresh 쿠키를 심은 뒤 next로 보낸다
@@ -270,13 +305,14 @@ export const api = {
     request<RecordingOut>("/recordings", { method: "POST", body: JSON.stringify(body) }),
   listRecordings: (collectionId: string) => request<RecordingOut[]>(`/recordings?collection=${collectionId}`),
   getRecording: (id: string) => request<RecordingOut>(`/recordings/${id}`),
-  addRecordingChunk: (id: string, audio: Blob, tStartMs: number, tEndMs: number, page: number | null) => {
+  addRecordingChunk: (id: string, audio: Blob, tStartMs: number, tEndMs: number, page: number | null, sourceId: string | null) => {
     const form = new FormData();
     const ext = audio.type.includes("mp4") ? "mp4" : audio.type.includes("ogg") ? "ogg" : "webm";
     form.append("file", audio, `chunk.${ext}`);
     form.append("t_start_ms", String(Math.round(tStartMs)));
     form.append("t_end_ms", String(Math.round(tEndMs)));
     if (page) form.append("page", String(page));
+    if (sourceId) form.append("source_id", sourceId);   // 보던 자료 — 서버가 말 내용으로 그 자료의 쪽을 다시 찾는다(0031)
     return request<TranscriptSegmentOut | null>(`/recordings/${id}/chunks`, { method: "POST", body: form });
   },
   stopRecording: (id: string, durationMs: number) =>
@@ -289,6 +325,28 @@ export const api = {
   createQuiz: (body: { collection_id: string; n: number; focus: "all" | "weak" }) =>
     request<QuizOut>("/quizzes", { method: "POST", body: JSON.stringify(body) }),
   listQuizzes: (collectionId: string) => request<QuizOut[]>(`/quizzes?collection=${collectionId}`),
+  // 모의고사(P0-3) — 족보 파일·출제 경향 메모는 선택. 족보는 글만 읽어 스타일 분석에 쓰고 저장하지 않는다
+  createMockExam: (body: { collection_id: string; n: number; hint?: string; time_limit_min?: number | null; file?: File | null }) => {
+    const form = new FormData();
+    form.append("collection_id", body.collection_id);
+    form.append("n", String(body.n));
+    if (body.hint?.trim()) form.append("hint", body.hint.trim());
+    if (body.time_limit_min) form.append("time_limit_min", String(body.time_limit_min));
+    if (body.file) form.append("file", body.file);
+    return request<MockExamOut>("/mock-exams", { method: "POST", body: form });
+  },
+  adminOverview: () => request<AdminOverviewOut>("/admin/overview"),
+  timetable: () => request<ClassSlot[]>("/timetable"),
+  addClassSlot: (body: Omit<ClassSlot, "id">) => request<ClassSlot>("/timetable", { method: "POST", body: JSON.stringify(body) }),
+  deleteClassSlot: (id: string) => request<void>(`/timetable/${id}`, { method: "DELETE" }),
+  createStudioDoc: (collectionId: string, kind: StudioDocKind) =>
+    request<StudioDocOut>("/studio", { method: "POST", body: JSON.stringify({ collection_id: collectionId, kind }) }),
+  listStudioDocs: (collectionId: string) => request<StudioDocOut[]>(`/studio?collection=${collectionId}`),
+  getStudioDoc: (id: string) => request<StudioDocOut>(`/studio/${id}`),
+  listMockExams: (collectionId: string) => request<MockExamOut[]>(`/mock-exams?collection=${collectionId}`),
+  getMockExam: (id: string) => request<MockExamOut>(`/mock-exams/${id}`),
+  submitMockExam: (id: string, answers: { item_id: string; choice?: number | null; text?: string | null; self_score?: number | null }[]) =>
+    request<MockAttemptOut>(`/mock-exams/${id}/attempts`, { method: "POST", body: JSON.stringify({ answers }) }),
   getQuiz: (id: string) => request<QuizOut>(`/quizzes/${id}`),
   submitQuiz: (id: string, answers: { item_id: string; choice: number }[]) =>
     request<{ correct: number; total: number }>(`/quizzes/${id}/attempts`, { method: "POST", body: JSON.stringify({ answers }) }),
@@ -317,26 +375,17 @@ export const api = {
   deleteDocument: (sourceId: string) => request<void>(`/documents/${sourceId}`, { method: "DELETE" }),
   moveDocument: (sourceId: string, collectionId: string | null) =>
     request<void>(`/documents/${sourceId}/collection`, { method: "PUT", body: JSON.stringify({ collection_id: collectionId }) }),
-  listAtomics: (sourceId: string) => request<AtomicSummaryOut[]>(`/documents/${sourceId}/atomics`),
   documentStructure: (sourceId: string) => request<DocumentStructureOut>(`/documents/${sourceId}/structure`),
-  confirmDocument: (sourceId: string, body: { promotion_threshold?: number; pinned_concepts?: string[] } = {}) =>
-    request<SourceDocumentOut>(`/documents/${sourceId}/confirm`, { method: "POST", body: JSON.stringify(body) }),
+  confirmDocument: (sourceId: string) =>
+    request<SourceDocumentOut>(`/documents/${sourceId}/confirm`, { method: "POST" }),
   cancelDocument: (sourceId: string) =>
     request<SourceDocumentOut>(`/documents/${sourceId}/cancel`, { method: "POST" }),
-  documentConcepts: (sourceId: string, promoted?: boolean, limit = 100) =>
-    request<ConceptCandidateOut[]>(
-      `/documents/${sourceId}/concepts?limit=${limit}${promoted === undefined ? "" : `&promoted=${promoted}`}`,
-    ),
-  promoteConcept: (normKey: string) =>
-    request<{ entity_id: string; name: string }>("/documents/concepts/promote", {
-      method: "POST",
-      body: JSON.stringify({ norm_key: normKey }),
-    }),
-  getAtomic: (atomicId: string) => request<AtomicDetailOut>(`/atomics/${atomicId}`),
+  getAtomic: (atomicId: string) => request<AtomicLocationOut>(`/atomics/${atomicId}`),
   // 원문 뷰어·학습 지도
   documentFile: (sourceId: string) => requestBytes(`/documents/${sourceId}/file`),
   documentText: (sourceId: string) => request<DocumentTextOut>(`/documents/${sourceId}/text`),
   documentMap: (sourceId: string) => request<DocumentMapOut>(`/documents/${sourceId}/map`),
+  notebookCurriculum: (collectionId: string) => request<{ collection_id: string; chapters: { week: number | null; map: DocumentMapOut }[] }>(`/collections/${collectionId}/curriculum`),
   setDocumentProfile: (sourceId: string, profile: DocProfile) =>
     request<{ profile: DocProfile }>(`/documents/${sourceId}/profile`, { method: "PATCH", body: JSON.stringify({ profile }) }),
   // 개념 검수 — 사람이 골격 개념을 고친다(HITL)
@@ -347,9 +396,7 @@ export const api = {
     request<ConceptReviewOut>(`/documents/${sourceId}/review/concepts`, { method: "POST", body: JSON.stringify(body) }),
   conceptSuggestions: (sourceId: string) => request<ConceptSuggestionOut[]>(`/documents/${sourceId}/review/suggestions`),
 
-  // --- 질의응답 ---
-  ask: (question: string, top_k = 8) =>
-    request<QAResponse>("/qa", { method: "POST", body: JSON.stringify({ question, top_k }) }),
+  // --- 질의응답(학습 도우미) ---
   assistant: (question: string, sessionId?: string | null) =>
     request<AssistantResponse>("/assistant", { method: "POST", body: JSON.stringify({ question, session_id: sessionId ?? null }) }),
   // 같은 실행을 진행 이벤트로 — 마지막 done 이벤트의 data가 AssistantResponse
@@ -382,6 +429,8 @@ export const api = {
   dueCards: (limit = 20) => request<CardDue[]>(`/cards/due?limit=${limit}`),
   cardsBatch: (ids: string[]) =>
     request<CardDue[]>("/cards/batch", { method: "POST", body: JSON.stringify({ ids }) }),
+  cardFeedback: (cardId: string, vote: "up" | "down" | null, reason: FeedbackReason | null = null) =>
+    request<void>(`/cards/${cardId}/feedback`, { method: "POST", body: JSON.stringify({ vote, reason }) }),
   reviewCard: (cardId: string, rating: 1 | 2 | 3 | 4, latencyMs: number) =>
     request<{ next_due: string; state: string }>(`/cards/${cardId}/review`, {
       method: "POST",
@@ -447,6 +496,9 @@ export const api = {
   suggestions: () => request<PlanSuggestion[]>("/planning/suggestions?status=pending"),
   applySuggestion: (id: string) => request<PlanSuggestion>(`/planning/suggestions/${id}/apply`, { method: "POST" }),
   dismissSuggestion: (id: string) => request<PlanSuggestion>(`/planning/suggestions/${id}/dismiss`, { method: "POST" }),
+  // 시험까지 날짜별 공부 계획을 제안으로(P0-2, 코드가 짬 — LLM 없음). 할 일은 제안을 승인해야 생긴다
+  examPlan: (milestoneId: string) =>
+    request<PlanSuggestion>(`/planning/milestones/${milestoneId}/plan?tz=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)}`, { method: "POST" }),
   learningAssist: (days = 35) =>
     request<LearningAssist>(
       `/planning/learning?days=${days}&tz=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)}`,

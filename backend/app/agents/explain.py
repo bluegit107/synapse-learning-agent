@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.agents import graph_view
 from app.agents._shared import default_embedding_provider, default_llm_provider, llm_call_row
-from app.agents.qa import _make_similarity_fn
+from app.agents.cards import make_similarity_fn as _make_similarity_fn
 from app.agents.usage import ensure_budget
 from app.core import citation, learning_map
 from app.core import explain as rules
@@ -99,7 +99,7 @@ def create(db: Session, user_id: UUID, entity_id: UUID, lang: str, *, llm: LLMPr
     t0 = time.monotonic()
     try:
         res = llm.structured(ConceptExplainGen, system=rules.SYSTEM_PROMPT, user=prompt,
-                             check=lambda out: rules.problem(out, len(ev)))
+                             check=lambda out: rules.problem(out, len(ev)), max_tokens=rules.MAX_OUTPUT_TOKENS)
     except StructuredOutputError as exc:
         db.add(llm_call_row(user_id=user_id, agent=AGENT, purpose="concept_explain", model=getattr(llm, "model", "?"),
                             latency_ms=int((time.monotonic() - t0) * 1000), ok=False, error=str(exc)[:500],

@@ -8,7 +8,6 @@
 // 배우는 길 보기(기본): 단원마다 번호 순서대로 개념·먼저 알 것·한 줄 설명·상태, 단원 퀴즈. 같은 지도 데이터를 목록으로 읽는다.
 // 계층은 d3-hierarchy(ISC), 배치는 위로 붙인 마인드맵(부모 = 첫 자식 줄). 선은 SVG·마디는 HTML 버튼(초점·키보드·말줄임이 쉽다).
 import { hierarchy, type HierarchyPointNode } from "d3-hierarchy";
-import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { GraphHoverCard } from "@/components/graph/hover-card";
 import { boldMarks, STATE_LABEL } from "@/components/graph/node-inspector";
@@ -19,6 +18,7 @@ import { Select } from "@/components/select";
 import { tk, useT } from "@/i18n";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
+import { useNotebookNav } from "@/lib/notebook-nav";
 import { openScopedQuiz } from "@/lib/review-session";
 import { PROFILE_HINT, PROFILE_LABEL, PROFILES } from "@/lib/profiles";
 import type { DocProfile, DocumentMapOut, DocumentStructureOut, MapConceptOut, MapExpressionUnitOut, NodeState, SectionNodeOut } from "@/lib/types";
@@ -437,7 +437,7 @@ function PathView({ map, selectedId, onPickConcept, onOpenSource, onNotice }: {
   onNotice: (msg: string | null) => void;
 }) {
   const t = useT();
-  const router = useRouter();
+  const nav = useNotebookNav();
   const [busy, setBusy] = useState(false);
   const units = useMemo(() => {
     let step = 0;
@@ -459,7 +459,7 @@ function PathView({ map, selectedId, onPickConcept, onOpenSource, onNotice }: {
     setBusy(true);
     onNotice(null);
     try {
-      if (!(await openScopedQuiz({ source_id: map.source_id, entity_ids: ids, limit: 30 }, label, router.push)))
+      if (!(await openScopedQuiz({ source_id: map.source_id, entity_ids: ids, limit: 30 }, label, nav.startCards)))
         onNotice(t("이 범위에는 아직 카드가 없습니다."));
     } catch {
       onNotice(t("퀴즈를 열지 못했습니다."));
@@ -571,6 +571,117 @@ function ExpressionView({ units, onOpenSource }: { units: MapExpressionUnitOut[]
           </ul>
         </section>
       ))}
+    </div>
+  );
+}
+
+// 노트북 커리큘럼(11-28, 최종 개선 P0-1) — 노트북을 열면 처음 보는 화면. 자료 하나 = 장(주차 순), 장 안은 그 자료의 단원 → 개념(배우는 길 그대로).
+// 정보 범람(장기 사용 — 치대 사용자 피드백)을 줄이는 세 가지: 앞 장에서 나온 개념은 다시 늘어놓지 않고 수만 · 보조 개념은 접어 둠 · 장은 접고 지금 할 장만 펼침.
+// 그래프(관계망)는 '학습 지도' 탭에 그대로 남는다.
+type Chapter = { week: number | null; map: DocumentMapOut };
+
+function pruneConcepts(cs: MapConceptOut[], keep: (c: MapConceptOut) => boolean): MapConceptOut[] {
+  return cs.filter(keep).map((c) => ({ ...c, children: pruneConcepts(c.children, keep) }));
+}
+
+function allConcepts(cs: MapConceptOut[]): MapConceptOut[] {
+  return cs.flatMap((c) => [c, ...allConcepts(c.children)]);
+}
+
+export function NotebookCurriculum({ notebookId, refreshKey, onPickConcept, onOpenSource }: {
+  notebookId: string;
+  refreshKey?: unknown;
+  onPickConcept: (sourceId: string, conceptId: string) => void;
+  onOpenSource: (sourceId: string, page: number, anchor?: string | null) => void;
+}) {
+  const t = useT();
+  const [chapters, setChapters] = useState<Chapter[] | null | "error">(null);
+  const [open, setOpen] = useState<Set<string> | null>(null);
+  const [support, setSupport] = useState<Set<string>>(new Set());
+  const [notice, setNotice] = useState<string | null>(null);
+  useEffect(() => {
+    api.notebookCurriculum(notebookId).then((r) => setChapters(r.chapters), () => setChapters("error"));
+  }, [notebookId, refreshKey]);
+
+  const view = useMemo(() => {
+    if (!chapters || chapters === "error") return null;
+    const seen = new Set<string>();
+    return chapters.map((ch) => {
+      const id = ch.map.source_id;
+      const mine = ch.map.groups.flatMap((g) => allConcepts(g.concepts));
+      const fresh = mine.filter((c) => !seen.has(c.id));
+      const repeats = mine.length - fresh.length;
+      const freshIds = new Set(fresh.map((c) => c.id));
+      const supportN = fresh.filter((c) => c.importance === "support").length;
+      const showSupport = support.has(id);
+      const keep = (c: MapConceptOut) => freshIds.has(c.id) && (showSupport || c.importance !== "support");
+      const groups = ch.map.groups.map((g) => ({ ...g, concepts: pruneConcepts(g.concepts, keep) })).filter((g) => g.concepts.length);
+      mine.forEach((c) => seen.add(c.id));
+      const mastered = fresh.filter((c) => c.state === "mastered").length;
+      return { ch, id, map: { ...ch.map, groups }, fresh: fresh.length, mastered, repeats, supportN, showSupport };
+    });
+  }, [chapters, support]);
+
+  if (chapters === null) return <p className="hint nb-pad">{t("불러오는 중...")}</p>;
+  if (chapters === "error" || !view) return <p className="hint nb-pad">{t("학습 지도를 불러오지 못했습니다.")}</p>;
+  if (!view.length) return <p className="hint nb-pad">{t("처리가 끝나면 학습 지도가 여기에 그려집니다.")}</p>;
+  // 처음엔 아직 익숙하지 않은 개념이 남은 첫 장만 펼친다
+  const opened = open ?? new Set([(view.find((v) => v.mastered < v.fresh) ?? view[0]).id]);
+  const toggle = (id: string) => {
+    const next = new Set(opened);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    setOpen(next);
+  };
+  const total = view.reduce((n, v) => n + v.fresh, 0);
+  const done = view.reduce((n, v) => n + v.mastered, 0);
+  return (
+    <div className="nc">
+      <div className="nc-head">
+        <span className="nc-bar" aria-hidden><i style={{ width: `${total ? (done / total) * 100 : 0}%` }} /></span>
+        <span className="nc-count" title={t("익숙함 / 개념")}>{done}/{total}</span>
+        <InfoTip label={t("커리큘럼")}>
+          <p>{t("자료를 주차 순서로 이어 붙인 학습 순서입니다. 앞 장에서 나온 개념은 다시 늘어놓지 않고, 보조 개념은 접어 둡니다. 관계망은 학습 지도 탭에 있습니다.")}</p>
+        </InfoTip>
+      </div>
+      {notice && <p className="error-text nb-pad" role="alert">{notice}</p>}
+      <ol className="nc-chapters">
+        {view.map((v, i) => {
+          const isOpen = opened.has(v.id);
+          return (
+            <li key={v.id} className={cn("nc-chapter", isOpen && "open")}>
+              <button type="button" className="nc-chapter-head" aria-expanded={isOpen} onClick={() => toggle(v.id)}>
+                <Icon name={isOpen ? "chevron-down" : "chevron-right"} size={14} />
+                <span className="nc-chapter-no">{v.ch.week != null ? t("{n}주차", { n: v.ch.week }) : i + 1}</span>
+                <span className="nc-chapter-title">{v.ch.map.filename.replace(/\.[^.]+$/, "")}</span>
+                {v.repeats > 0 && <span className="nc-chip" title={t("앞 장에서 나온 개념")}>↩ {v.repeats}</span>}
+                <span className="nc-bar small" aria-hidden><i style={{ width: `${v.fresh ? (v.mastered / v.fresh) * 100 : 0}%` }} /></span>
+                <span className="nc-count">{v.mastered}/{v.fresh}</span>
+              </button>
+              {isOpen && (
+                <div className="nc-body">
+                  {v.ch.map.mode === "expressions" ? (
+                    <ExpressionView units={v.ch.map.expressions ?? []} onOpenSource={(p, a) => onOpenSource(v.id, p, a)} />
+                  ) : (
+                    <PathView map={v.map} selectedId={null} onPickConcept={(cid) => onPickConcept(v.id, cid)}
+                      onOpenSource={(p, a) => onOpenSource(v.id, p, a)} onNotice={setNotice} />
+                  )}
+                  {v.supportN > 0 && (
+                    <button type="button" className="nc-support" onClick={() => setSupport((s) => {
+                      const n = new Set(s);
+                      if (n.has(v.id)) n.delete(v.id);
+                      else n.add(v.id);
+                      return n;
+                    })}>
+                      {v.showSupport ? t("보조 개념 접기") : t("보조 개념 {n}", { n: v.supportN })}
+                    </button>
+                  )}
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ol>
     </div>
   );
 }

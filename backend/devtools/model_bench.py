@@ -1,14 +1,13 @@
 """간이 모델 벤치(과제 — 요건표 → 후보 → 간이 벤치 → 선정). 같은 문항·같은 프롬프트·같은 조건으로 후보 모델을 비교한다.
 
 서비스의 실제 프롬프트와 구조화 출력 스키마를 그대로 쓴다:
-  - decompose(원자 분해, core/decompose)   - card(학습 카드, core/generation)   - answer(근거 답변, core/generation)
-문항 10개는 이 파일에 직접 쓴 짧은 예문이다(강의·교재 원문이 아니다 — 저작물 커밋 금지).
+  - card(학습 카드, core/generation). 예전 분해(decompose)·근거 답변(answer) 문항은 그 경로를 지우며 뺐다(2026-11-16 — 원자문서는
+    원문 구간, 질문은 학습 도우미 에이전트로 — 에이전트는 devtools/tool_bench.py가 잰다)
+문항은 이 파일에 직접 쓴 짧은 예문이다(강의·교재 원문이 아니다 — 저작물 커밋 금지).
 
 자동 채점(기계적으로 확인 가능한 것만):
   스키마 통과 · 지연(ms) · 입출력 토큰 · 비용(단가표에 있으면)
-  decompose: 원자 1~6개, 제목·본문 비어 있지 않음, 원문 언어 유지
   card:      정답이 본문에 근거(단어 겹침) · 객관식이면 오답 3개
-  answer:    인용 id가 주어진 문서 안에 있음 · 답 없는 질문에는 기권(빈 claims)
 사람 채점(품질·사실 정확성 /5)은 출력 리포트(markdown)를 보고 직접 매긴다.
 
     # OpenRouter(.env의 OPENROUTER_API_KEY) 후보와 로컬 Ollama 후보를 한 번에
@@ -25,7 +24,6 @@ import re
 import statistics
 import sys
 import time
-import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -34,17 +32,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.config import get_settings
 from app.core.cost import DEFAULT_PRICES
-from app.core.decompose import SYSTEM_PROMPT as DECOMPOSE_SYSTEM
-from app.core.decompose import build_user_prompt as decompose_user
-from app.core.generation import (
-    ANSWER_SYSTEM_PROMPT,
-    CARD_SYSTEM_PROMPT,
-    build_answer_prompt,
-    build_card_prompt,
-)
-from app.core.lang import detect_language
+from app.core.generation import CARD_SYSTEM_PROMPT, build_card_prompt
 from app.core.llm import LocalOllamaProvider, MockLLMProvider, OpenRouterClient
-from app.schemas import AnswerOut, AtomicDecomposeOut, AtomicOut, GeneratedCardDraft
+from app.schemas import GeneratedCardDraft
 
 OUT = Path(__file__).resolve().parents[1] / "eval" / "results"
 
@@ -77,7 +67,7 @@ ATOM_NHEJ = ("비상동 말단 연결(NHEJ)", (
 @dataclass
 class Item:
     id: str
-    role: str  # decompose | card | answer
+    role: str  # card
     system: str
     user: str
     schema: type
@@ -85,19 +75,10 @@ class Item:
 
 
 def items() -> list[Item]:
-    a, b, c = (uuid.UUID(int=i) for i in (1, 2, 3))
-    ctx = [(a, ATOM_SEM[1]), (b, ATOM_RATE[1]), (c, ATOM_NHEJ[1])]
     return [
-        Item("D1 운영체제(ko) 분해", "decompose", DECOMPOSE_SYSTEM, decompose_user(OS_KO, ("동기화",)), AtomicDecomposeOut, {"lang": "ko", "src": OS_KO}),
-        Item("D2 경제(en) 분해", "decompose", DECOMPOSE_SYSTEM, decompose_user(ECON_EN, ("Macro",)), AtomicDecomposeOut, {"lang": "en", "src": ECON_EN}),
-        Item("D3 유전공학(ko) 분해", "decompose", DECOMPOSE_SYSTEM, decompose_user(BIO_KO, ("유전공학",)), AtomicDecomposeOut, {"lang": "ko", "src": BIO_KO}),
         Item("C1 카드 객관식(ko)", "card", CARD_SYSTEM_PROMPT, build_card_prompt(*ATOM_SEM, card_type="mcq", lang="ko"), GeneratedCardDraft, {"src": ATOM_SEM[1], "type": "mcq"}),
         Item("C2 카드 단답(en)", "card", CARD_SYSTEM_PROMPT, build_card_prompt(*ATOM_RATE, card_type="recall", lang="en"), GeneratedCardDraft, {"src": ATOM_RATE[1], "type": "recall"}),
         Item("C3 카드 객관식(ko)", "card", CARD_SYSTEM_PROMPT, build_card_prompt(*ATOM_NHEJ, card_type="mcq", lang="ko"), GeneratedCardDraft, {"src": ATOM_NHEJ[1], "type": "mcq"}),
-        Item("A1 답변(ko→ko)", "answer", ANSWER_SYSTEM_PROMPT, build_answer_prompt("이진 세마포어는 어떻게 임계 구역을 보호하나요?", ctx), AnswerOut, {"ids": {a, b, c}, "expect": {a}}),
-        Item("A2 답변(ko→en 문서)", "answer", ANSWER_SYSTEM_PROMPT, build_answer_prompt("금리를 올리면 물가에 언제 효과가 나타나나요?", ctx), AnswerOut, {"ids": {a, b, c}, "expect": {b}}),
-        Item("A3 답변 — 근거 없음(기권해야 함)", "answer", ANSWER_SYSTEM_PROMPT, build_answer_prompt("양자 터널링의 투과 확률 공식은?", ctx), AnswerOut, {"ids": {a, b, c}, "abstain": True}),
-        Item("A4 답변 — 두 문서 종합", "answer", ANSWER_SYSTEM_PROMPT, build_answer_prompt("NHEJ와 이진 세마포어에서 '하나만 허용'되는 것은 각각 무엇인가요?", ctx), AnswerOut, {"ids": {a, b, c}, "expect": {a, c}}),
     ]
 
 
@@ -111,23 +92,11 @@ def overlap(a: str, b: str) -> float:
 
 def check(item: Item, parsed) -> tuple[bool, str]:
     """역할별 기계 채점 — (통과, 메모)."""
-    if item.role == "decompose":
-        atoms = parsed.atoms
-        ok = 1 <= len(atoms) <= 6 and all(x.title.strip() and x.body_md.strip() for x in atoms)
-        langs = {detect_language(x.body_md) for x in atoms}
-        lang_ok = langs <= {item.meta["lang"], None}
-        return ok and lang_ok, f"원자 {len(atoms)}개, 언어 {sorted(x for x in langs if x)}"
     if item.role == "card":
         grounded = overlap(parsed.answer, item.meta["src"]) >= 0.4
         mcq_ok = item.meta["type"] != "mcq" or (parsed.distractors and len(parsed.distractors) >= 3)
         return bool(grounded and mcq_ok), f"정답 근거 겹침 {overlap(parsed.answer, item.meta['src']):.0%}, 오답 {len(parsed.distractors or [])}개"
-    claims = parsed.claims
-    cited = {sid for c in claims for sid in c.source_ids}
-    if item.meta.get("abstain"):
-        return not claims, "기권" if not claims else f"지어냄 — claim {len(claims)}개"
-    inside = cited <= item.meta["ids"]
-    hits = item.meta["expect"] <= cited
-    return bool(claims) and inside and hits, f"claim {len(claims)}개, 인용 {'정확' if hits else '누락'}{'' if inside else ', 없는 id 인용'}"
+    return False, f"알 수 없는 역할 {item.role}"
 
 
 def provider(spec: str):
@@ -146,12 +115,9 @@ def provider(spec: str):
                                 timeout=600.0, reasoning_effort=effort)
     if kind == "mock":  # 배선 확인용(과금 0) — 같은 고정 응답을 돌려준다. 점수는 의미 없다
         m = MockLLMProvider()
-        atom = AtomicOut(title="세마포어", body_md="세마포어는 정수 값을 갖는 동기화 변수다.", function_tag="definition")
-        m.register("AtomicDecomposeOut", *[AtomicDecomposeOut(atoms=[atom])] * 3)
         card = GeneratedCardDraft(type="mcq", question="이진 세마포어의 초깃값은?", answer="값이 1로 시작한다",
                                   distractors=["0", "2", "-1"])
         m.register("GeneratedCardDraft", *[card] * 3)
-        m.register("AnswerOut", *[AnswerOut(claims=[])] * 4)
         return m
     raise SystemExit(f"모델 지정 형식: openrouter:<모델> | ollama:<모델> | openai:<…/v1>|<모델> | mock:x (받은 값: {spec})")
 
@@ -181,16 +147,16 @@ def run(spec: str, bench: list[Item]) -> list[dict]:
 
 def report(results: dict[str, list[dict]]) -> str:
     lines = [f"# 간이 모델 벤치 — {datetime.now(UTC).astimezone():%Y-%m-%d %H:%M}", "",
-             "같은 문항 10개 · 같은 시스템 프롬프트 · temperature 0 · 서비스의 구조화 출력 스키마 그대로.", "",
-             "| 모델 | 스키마 통과 | 자동 채점 통과 | 분해 | 카드 | 답변(기권 포함) | 지연 중앙값 | 출력 토큰 평균 | 10문항 비용 |",
-             "|---|---|---|---|---|---|---|---|---|"]
+             "같은 문항 · 같은 시스템 프롬프트 · temperature 0 · 서비스의 구조화 출력 스키마 그대로.", "",
+             "| 모델 | 스키마 통과 | 자동 채점 통과 | 카드 | 지연 중앙값 | 출력 토큰 평균 | 비용 |",
+             "|---|---|---|---|---|---|---|"]
     for spec, rows in results.items():
-        by = {r: [x for x in rows if x["role"] == r] for r in ("decompose", "card", "answer")}
+        by = {r: [x for x in rows if x["role"] == r] for r in ("card",)}
         ms = [x["ms"] for x in rows if x["schema"]]
         tout = [x["tout"] for x in rows if x["schema"]]
         lines.append(
-            f"| `{spec}` | {sum(x['schema'] for x in rows)}/10 | {sum(x['ok'] for x in rows)}/10 | "
-            + " | ".join(f"{sum(x['ok'] for x in by[r])}/{len(by[r])}" for r in ("decompose", "card", "answer"))
+            f"| `{spec}` | {sum(x['schema'] for x in rows)}/{len(rows)} | {sum(x['ok'] for x in rows)}/{len(rows)} | "
+            + " | ".join(f"{sum(x['ok'] for x in by[r])}/{len(by[r])}" for r in ("card",))
             + f" | {int(statistics.median(ms)) if ms else '-'}ms | {int(statistics.mean(tout)) if tout else '-'} | ${sum(x['cost'] for x in rows):.4f} |"
         )
     lines += ["", "## 사람 채점표 (출력을 보고 직접 — 품질·사실 정확성 /5)", "",
@@ -208,7 +174,7 @@ def report(results: dict[str, list[dict]]) -> str:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--model", action="append", required=True, help="openrouter:<모델> 또는 ollama:<모델> (여러 번)")
-    ap.add_argument("--only", choices=["decompose", "card", "answer"], help="한 역할만")
+    ap.add_argument("--only", choices=["card"], help="한 역할만")
     a = ap.parse_args()
     bench = [i for i in items() if not a.only or i.role == a.only]
     results = {spec: run(spec, bench) for spec in a.model}

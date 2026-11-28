@@ -52,7 +52,7 @@ def test_language_document_is_routed_to_expression_workflow(db):
 
 
 def test_concept_document_keeps_concept_workflow(db, monkeypatch):
-    _user, src, _atom, _ent = _doc(db, "theory")
+    _user, src, _atom, _ent = _doc(db, "concept")
     called = {}
     monkeypatch.setattr(ingestion, "_skeleton_stage", lambda *a, **k: called.setdefault("skeleton", True))
     assert ingestion._structure_stage(db, src.id, _llm(), embedder=None)

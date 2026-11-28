@@ -20,17 +20,13 @@ from app.models import (
     Card,
     ConceptCandidate,
     DocumentSection,
+    DocumentSkeleton,
     Entity,
     LLMCall,
-    Mention,
     MergeSuggestion,
-    Relation,
     SourceDocument,
     User,
 )
-from app.schemas import AtomicDecomposeOut, AtomicOut, PairJudgementOut, RelationBatchOut
-
-pytestmark = [pytest.mark.usefixtures("legacy_pipeline")]  # v1 경로(LLM 분해·골격 S1)를 검증한다 — v2는 test_concept_map
 
 
 class FakeEmbedder:
@@ -91,46 +87,54 @@ LECTURE = """# 프로세스 관리
 """
 
 
-def test_pipeline_runs_structure_gate_relations_cards_end_to_end(db, tmp_path):
+def test_pipeline_runs_structure_map_and_cards_end_to_end(db, tmp_path, monkeypatch):
+    """분해(LLM) → 후보 집계(노드 없음) → 개념 지도 → 지도 개념의 근거 원자문서에만 카드. 예전 관계 판정(relate)은 없다."""
     source = _make_source(db, tmp_path, LECTURE)
     embedder = FakeEmbedder()
     summary = run_ingestion(source.id, db=db, llm=HeuristicMockLLMProvider(), embedder=embedder)
 
-    assert summary.failed is False and summary.atomic_count >= 5
+    assert summary.failed is False and summary.atomic_count >= 3   # 원문 구간: 같은 제목 아래 짧은 문단은 이어 붙는다(제목 3개 → 3개)
     db.refresh(source)
-    assert source.status == "ready" and source.stage == "done"
+    assert source.status == "ready" and source.stage == "done" and source.progress["skeleton"] == "done"
     # 1단계: 원문 목차가 계층으로 저장된다(LLM 없음)
     titles = set(db.scalars(select(DocumentSection.title).where(DocumentSection.source_id == source.id)))
     assert {"프로세스 관리", "프로세스", "스레드", "좀비"} <= titles
     atoms = db.scalars(select(AtomicDocument).where(AtomicDocument.source_id == source.id)).all()
     assert all(a.section_id is not None and a.function_tag for a in atoms)
-    # 분해 단계 tag_candidates가 태그가 된다(원자문서별 추출 호출 없음)
     assert db.scalar(select(func.count()).select_from(AtomicDocumentTag)
                      .where(AtomicDocumentTag.atomic_id.in_([a.id for a in atoms]))) > 0
 
-    # 게이트: 여러 원자문서에 나오는 "프로세스"는 승격, 한 번 나오는 "킨로스"는 승격 안 됨 — 후보로만 남는다
-    names = set(db.scalars(select(Entity.name).where(Entity.user_id == source.user_id)))
-    assert "프로세스" in names and "킨로스" not in names
+    # 후보 집계는 노드를 만들지 않는다 — 한 번 나오는 "킨로스"는 후보로만, 노드는 지도가 정한다
     kinross = db.scalar(select(ConceptCandidate).where(ConceptCandidate.user_id == source.user_id,
                                                        ConceptCandidate.norm_key == "킨로스"))
     assert kinross is not None and kinross.entity_id is None
-    # 승격 개념의 멘션은 본문 등장 기준 — 원자문서 여러 개에 걸친다
-    proc = db.scalar(select(Entity).where(Entity.user_id == source.user_id, Entity.name == "프로세스"))
-    assert db.scalar(select(func.count()).select_from(Mention).where(Mention.entity_id == proc.id)) >= 4
+    names = set(db.scalars(select(Entity.name).where(Entity.user_id == source.user_id)))
+    sk = db.get(DocumentSkeleton, source.id)
+    assert "프로세스" in names and names == {c["name"] for t in sk.topics for c in t["concepts"]}   # 노드 = 지도 개념뿐
 
-    # 관계는 쌍 판정 배치로(relate), 카드는 승격 개념의 기준 원자문서에만
     purposes = {p for (p,) in db.execute(select(LLMCall.purpose).where(LLMCall.user_id == source.user_id)).all()}
-    assert {"decompose", "relate", "generate_card", "embed"} <= purposes and "extract" not in purposes
-    # 비용 계량(0.6): 이 문서를 처리하며 낸 호출은 전부 이 문서에 묶인다(카드 생성 포함)
+    assert {"concept_map", "concept_cards", "embed"} <= purposes and not purposes & {"relate", "decompose", "generate_card"}   # 원자문서는 원문 구간(LLM 없음)
+    # 비용 계량(0.6): 이 문서를 처리하며 낸 호출은 전부 이 문서에 묶인다(지도·카드 포함)
     unlinked = db.scalar(select(func.count()).select_from(LLMCall)
                          .where(LLMCall.user_id == source.user_id, LLMCall.source_id.is_(None)))
     assert unlinked == 0, db.execute(select(LLMCall.agent, LLMCall.purpose).where(
         LLMCall.user_id == source.user_id, LLMCall.source_id.is_(None))).all()
-    preds = set(db.scalars(select(Relation.predicate).where(Relation.user_id == source.user_id)))
-    assert "REQUIRES" in preds
-    cards = db.scalar(select(func.count()).select_from(Card).where(Card.user_id == source.user_id))
-    assert 0 < cards <= len(atoms)
-    assert source.progress["relation_batches_done"] == source.progress["relation_batches_total"]
+
+    # 카드는 개념마다(DECISIONS 0054) — 카드는 그 개념을 가리키고, 근거는 그 개념의 근거 원자문서다. 'ready' 뒤 단계가 채운다
+    concepts = {c["entity_id"]: set(c["evidence_atomic_ids"]) for t in sk.topics for c in t["concepts"] if c.get("entity_id")}
+    made = db.execute(select(Card.entity_id, Card.atomic_id).where(Card.user_id == source.user_id)).all()
+    assert made and all(e is not None and str(a) in concepts[str(e)] for e, a in made)
+    assert source.status == "ready" and source.progress["enrich"] == "done"
+    # 개념 지도 진행: 절마다 기록 — 끝나면 절 x/x · 찾은 개념 수 · 최근 이름
+    p = source.progress
+    assert p["sections_total"] >= 1 and p["sections_done"] == p["sections_total"]
+    assert p["concepts_found"] >= 1 and p["recent_concepts"]
+    assert source.progress["cards_done"] == source.progress["cards_total"] == len(concepts)
+    # 쉬운 설명도 'ready' 뒤에 모든 개념에(근거가 얇은 개념 제외) — 화면 언어(기본 ko)로
+    from app.models import ConceptExplanation
+    made = db.scalars(select(ConceptExplanation).where(ConceptExplanation.user_id == source.user_id)).all()
+    assert made and all(x.lang == "ko" for x in made)
+    assert source.progress["explain_done"] == source.progress["explain_total"] == len(made)
 
 
 def test_upload_path_stops_for_confirmation_before_any_llm_call(db, tmp_path, monkeypatch):
@@ -149,77 +153,44 @@ def test_upload_path_stops_for_confirmation_before_any_llm_call(db, tmp_path, mo
 
 
 def test_rerun_skips_finished_chunks_and_does_not_duplicate(db, tmp_path):
-    """재시작 재처리 비용 방지(P10): 끝난 청크는 progress로 건너뛴다."""
+    """재시작 재처리 비용 방지(P10): 끝난 청크는 progress로 건너뛴다 — 원자문서를 다시 만들거나 다시 임베딩하지 않는다."""
     source = _make_source(db, tmp_path, LECTURE)
     llm = HeuristicMockLLMProvider()
     run_ingestion(source.id, db=db, llm=llm, embedder=FakeEmbedder())
-    first = db.scalar(select(func.count()).select_from(AtomicDocument).where(AtomicDocument.source_id == source.id))
-    decomposes = sum(1 for c in llm.calls if c["schema"] == "AtomicDecomposeOut")
+    first = set(db.scalars(select(AtomicDocument.id).where(AtomicDocument.source_id == source.id)))
+    db.refresh(source)
+    done = list(source.progress["chunks_done"])
     run_document(source.id, db=db, llm=llm, embedder=FakeEmbedder())
-    again = db.scalar(select(func.count()).select_from(AtomicDocument).where(AtomicDocument.source_id == source.id))
-    assert again == first
-    assert sum(1 for c in llm.calls if c["schema"] == "AtomicDecomposeOut") == decomposes
+    again = set(db.scalars(select(AtomicDocument.id).where(AtomicDocument.source_id == source.id)))
+    db.refresh(source)
+    assert again == first and source.progress["chunks_done"] == done   # 같은 원자문서(지우고 다시 만들지 않음)
 
 
-def test_chunk_decompose_failure_is_logged_and_skipped_not_fatal(db, tmp_path):
-    source = _make_source(db, tmp_path, "# 제목\n\n본문입니다.")
-    llm = MockLLMProvider()  # 캔드 응답 없음 → StructuredOutputError
-    summary = run_ingestion(source.id, db=db, llm=llm, embedder=FakeEmbedder())
-    assert summary.failed is False and summary.atomic_count == 0
-    fails = db.scalars(select(LLMCall).where(LLMCall.user_id == source.user_id, LLMCall.purpose == "decompose")).all()
-    assert fails and all(not c.ok for c in fails)
-
-
-def test_surface_variants_become_one_concept_without_merge_queue(db, tmp_path):
-    """표기 정규화: 대소문자·단복수 차이는 승격 전에 한 개념 — 병합 제안이 생기지 않는다."""
-    body = "\n\n".join(
-        f"## Part {i}\n\n{form} is used here with a process." for i, form in
-        enumerate(["**Fork**", "**fork**", "**forks**", "**Forks**", "**fork()**"])
-    )
-    source = _make_source(db, tmp_path, "# Forking\n\n" + body)
-    run_ingestion(source.id, db=db, llm=HeuristicMockLLMProvider(), embedder=FakeEmbedder())
-    forks = db.scalars(select(Entity).where(Entity.user_id == source.user_id, Entity.norm_key == "fork")).all()
-    assert len(forks) == 1
-    assert db.scalar(select(func.count()).select_from(MergeSuggestion).where(MergeSuggestion.user_id == source.user_id)) == 0
-
-
-def test_part_of_direction_is_flipped_when_headings_nest_the_other_way(db, tmp_path):
-    """: LLM이 "프로세스 PART_OF 실행 상태"로 뒤집어 내도 목차(프로세스 ⊃ 실행 상태)와 대조해 바로잡는다."""
-    body = (
-        "# 프로세스\n\n**프로세스**는 여러 상태를 가진다. **프로세스**는 스케줄된다. **프로세스**는 종료된다.\n\n"
-        "## 실행 상태\n\n**실행 상태**의 **프로세스**는 CPU를 쓴다.\n\n**실행 상태**는 짧고 **프로세스**가 곧 양보한다."
-    )
-    source = _make_source(db, tmp_path, body)
-    llm = HeuristicMockLLMProvider()
-    # 쌍 0 = (A=먼저 소개된 프로세스, B=실행 상태). subject="A" → "프로세스 PART_OF 실행 상태"(뒤집힌 방향)
-    llm.register("RelationBatchOut", RelationBatchOut(judgements=[
-        PairJudgementOut(pair=0, predicate="PART_OF", subject="A", confidence=0.9),
-    ]))
-    run_ingestion(source.id, db=db, llm=llm, embedder=FakeEmbedder())
-    rel = db.scalar(select(Relation).where(Relation.user_id == source.user_id, Relation.predicate == "PART_OF"))
-    names = dict(db.execute(select(Entity.id, Entity.name).where(Entity.user_id == source.user_id)).all())
-    assert rel is not None and rel.direction_check == "flipped"
-    assert (names[rel.subject_id], names[rel.object_id]) == ("실행 상태", "프로세스")
-
-
-def test_merge_candidate_created_for_similar_promoted_entities_across_documents(db, tmp_path):
+def test_map_stage_queues_merge_candidates_for_its_new_nodes_and_retries_once(db, tmp_path, monkeypatch):
+    """지도가 만든 새 노드는 기존 노드와 병합 후보로 이어진다(승인 큐) — 예전엔 승격 게이트가 하던 일.
+    지도 단계는 한 번 다시 하고, 그래도 실패하면 MapFailed(문서 실패)로 — 예전처럼 공출현 관계로 조용히 내려가지 않는다."""
     user = _user(db)
-    llm = MockLLMProvider()
-    llm.register("AtomicDecomposeOut", AtomicDecomposeOut(atoms=[
-        AtomicOut(title=f"FSRS {i}", body_md=f"FSRS 설명 {i}", tag_candidates=["FSRS"]) for i in range(3)
-    ]))
-    llm.register("RelationBatchOut", RelationBatchOut())
-    s1 = _make_source(db, tmp_path, "# FSRS\n\nFSRS 설명", user=user)
-    run_ingestion(s1.id, db=db, llm=llm, embedder=FakeEmbedder(constant=True))
-    llm2 = MockLLMProvider()
-    llm2.register("AtomicDecomposeOut", AtomicDecomposeOut(atoms=[
-        AtomicOut(title=f"FSRS 알고리즘 {i}", body_md=f"FSRS 알고리즘 설명 {i}", tag_candidates=["FSRS 알고리즘"]) for i in range(3)
-    ]))
-    llm2.register("RelationBatchOut", RelationBatchOut())
-    s2 = _make_source(db, tmp_path, "# FSRS 알고리즘\n\nFSRS 알고리즘 설명", user=user, name="doc2.md")
-    summary = run_ingestion(s2.id, db=db, llm=llm2, embedder=FakeEmbedder(constant=True))
-    # 의미적 동일성 판단은 승인 큐로 — 가짜 임베딩이 전부 같아 유사도 1.0
-    assert summary.pending_merge_count >= 1
+    source = _make_source(db, tmp_path, "# FSRS\n\nFSRS 설명", user=user)
+    db.add(Entity(user_id=user.id, name="FSRS", entity_type="concept", norm_key="fsrs", dense=[0.01] * 1024))
+    db.commit()
+    tries = []
+
+    def fake_structure(db_, sid, llm, embedder):
+        tries.append(sid)
+        if len(tries) == 1:
+            return False   # 첫 시도는 일시적 실패
+        db_.add(Entity(user_id=user.id, name="FSRS 알고리즘", entity_type="concept", norm_key="fsrs 알고리즘", dense=[0.01] * 1024))
+        db_.flush()
+        return True
+
+    monkeypatch.setattr(ingestion, "_structure_stage", fake_structure)
+    new, merges = ingestion._map_stage(db, source.id, MockLLMProvider(), FakeEmbedder(constant=True))
+    assert len(tries) == 2 and new == 1 and merges == 1
+    assert db.scalar(select(func.count()).select_from(MergeSuggestion).where(MergeSuggestion.user_id == user.id)) == 1
+
+    monkeypatch.setattr(ingestion, "_structure_stage", lambda *a, **k: False)
+    with pytest.raises(ingestion.MapFailed):
+        ingestion._map_stage(db, source.id, MockLLMProvider(), FakeEmbedder())
 
 
 def test_source_marked_failed_when_file_missing(db, tmp_path):
@@ -239,12 +210,10 @@ def test_textless_document_fails_with_reason_not_silent_ready(db, tmp_path):
 
 
 def test_repeated_slide_within_document_is_stored_once(db, tmp_path):
-    llm = MockLLMProvider()
-    same = AtomicOut(title="Agenda", body_md="Processes and signals", tag_candidates=[])
-    llm.register("AtomicDecomposeOut", AtomicDecomposeOut(atoms=[same, same]))
-    llm.register("RelationBatchOut", RelationBatchOut())
-    source = _make_source(db, tmp_path, "# A\n\nProcesses and signals")
-    summary = run_ingestion(source.id, db=db, llm=llm, embedder=FakeEmbedder(constant=True))
+    """같은 슬라이드가 두 번(애니메이션 단계) 나와도 원자문서는 하나 — 같은 글·같은 벡터면 이어 붙이지 않는다."""
+    body = "# Agenda\n\nProcesses and signals are covered today.\n\n# Agenda\n\nProcesses and signals are covered today."
+    source = _make_source(db, tmp_path, body)
+    summary = run_ingestion(source.id, db=db, llm=MockLLMProvider(), embedder=FakeEmbedder(constant=True))
     assert summary.atomic_count == 1
 
 
@@ -298,7 +267,8 @@ class _PricedMock(HeuristicMockLLMProvider):
 
 
 def test_runtime_cost_cap_stops_keeps_finished_chunks_and_resumes_after_confirm(db, tmp_path, monkeypatch):
-    """처리 중 실제 비용(llm_calls 토큰 × 단가)이 문서당 상한에 닿으면 멈추고, 끝난 청크는 남기고, 확인하면 이어서 끝낸다."""
+    """처리 중 실제 비용(llm_calls 토큰 × 단가)이 문서당 상한에 닿으면 멈추고, 끝난 청크는 남기고, 확인하면 이어서 끝낸다.
+    원자문서는 원문 구간(LLM 없음)이라 금방 끝나고, 상한은 문서 프로필 호출 몫으로 닿는다 — 개념 지도·카드 전에 멈춘다."""
     from app.agents import concepts
     from app.config import get_settings
 
@@ -318,10 +288,10 @@ def test_runtime_cost_cap_stops_keeps_finished_chunks_and_resumes_after_confirm(
     assert source.progress["spent_usd"] >= 0.003
     kept = db.scalar(select(func.count()).select_from(AtomicDocument).where(AtomicDocument.source_id == source.id))
     done_chunks = len(source.progress["chunks_done"])
-    assert kept >= 1 and 1 <= done_chunks < source.progress["chunks_total"]   # 끝난 부분까지만 저장
+    assert kept >= 1 and 1 <= done_chunks <= source.progress["chunks_total"]   # 끝난 부분까지만 저장
     assert db.scalar(select(func.count()).select_from(Entity).where(Entity.user_id == source.user_id)) == 0
 
-    concepts.confirm(db, source.user_id, source.id, None, [])
+    concepts.confirm(db, source.user_id, source.id)
     db.commit()
     assert source.warning == "cost_cap_confirmed"
     summary = run_document(source.id, db=db, llm=_PricedMock(), embedder=FakeEmbedder(), concurrency=1)
@@ -331,9 +301,9 @@ def test_runtime_cost_cap_stops_keeps_finished_chunks_and_resumes_after_confirm(
     assert source.progress["spent_usd"] > 0.003     # 누적액은 재개 전후로 이어진다
 
 
-def test_transient_llm_failure_stops_document_and_retry_redoes_only_that_chunk(db, tmp_path):
-    """모델 서버에 못 닿은 청크는 '끝남'으로 기록하지 않는다 — 문서는 실패로 멈추고, 다시 돌리면 그 청크부터(코드 리뷰 2026-10-12).
-    예전: 원자 0개로 끝남 처리 → 재개해도 안 돌고 문서는 ready."""
+def test_map_failure_fails_document_and_retry_keeps_atoms(db, tmp_path):
+    """개념 지도가 일시적 오류로 두 번 다 실패하면 문서는 실패로 남는다(예전처럼 낮은 품질로 '완료'가 되지 않는다).
+    다시 처리하면 나눈 원문(원자문서)은 그대로 두고 지도부터 다시 만든다."""
     from app.core.llm import LLMTransportError
 
     source = _make_source(db, tmp_path, LECTURE)
@@ -341,15 +311,16 @@ def test_transient_llm_failure_stops_document_and_retry_redoes_only_that_chunk(d
 
     class Down(HeuristicMockLLMProvider):
         def structured(self, schema, **kw):
-            if schema.__name__ == "AtomicDecomposeOut":
+            if schema.__name__ == "SectionConceptsOut":
                 raise LLMTransportError("connect refused")
             return super().structured(schema, **kw)
 
     summary = run_document(source.id, db=db, llm=Down(), embedder=FakeEmbedder(), concurrency=1)
     db.refresh(source)
-    assert summary.failed and source.status == "failed"
-    assert not (source.progress or {}).get("chunks_done")
+    assert summary.failed and source.status == "failed" and "개념 지도" in source.error
+    atoms = set(db.scalars(select(AtomicDocument.id).where(AtomicDocument.source_id == source.id)))
+    assert atoms
     summary = run_document(source.id, db=db, llm=HeuristicMockLLMProvider(), embedder=FakeEmbedder())
     db.refresh(source)
     assert not summary.failed and source.status == "ready"
-    assert db.scalar(select(func.count()).select_from(AtomicDocument).where(AtomicDocument.source_id == source.id)) > 0
+    assert set(db.scalars(select(AtomicDocument.id).where(AtomicDocument.source_id == source.id))) == atoms

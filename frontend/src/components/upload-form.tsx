@@ -39,7 +39,8 @@ interface Item {
 
 const mb = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(1)}MB`; // 한도 근처(20.0 vs 20.03)가 같아 보이지 않게 한 자리까지
 
-function precheck(file: File, t: T): string | null {
+// 노트북 자료 올리기도 같은 검사를 쓴다(11-28 회귀 점검 — 노트북 업로드가 실패를 보이지 않던 것)
+export function precheck(file: File, t: T): string | null {
   const ext = file.name.includes(".") ? file.name.split(".").pop()!.toLowerCase() : "";
   if (!EXTENSIONS.includes(ext)) return t("지원하지 않는 형식입니다(.{ext}) — PDF·DOCX·TXT·MD만 올릴 수 있습니다", { ext: ext || "?" });
   if (file.size > MAX_BYTES) {
@@ -47,6 +48,14 @@ function precheck(file: File, t: T): string | null {
   }
   if (file.size === 0) return t("빈 파일입니다");
   return null;
+}
+
+export function uploadFailReason(err: unknown, t: T): string {
+  return isConsentRequired(err)
+    ? t("AI 처리 동의가 필요합니다")
+    : err instanceof ApiError && err.status !== 0
+      ? err.message
+      : t("올리지 못했습니다(네트워크)");
 }
 
 interface Props {
@@ -95,11 +104,7 @@ export function UploadForm({ navigateOnSingle = true, onUploaded, initialFiles }
         // 파일 하나만 새로 올렸으면 이전처럼 그 문서의 목차·비용 확인 화면으로 간다
         if (navigateOnSingle && openAfter && !res.deduplicated && !queue.current.length) router.push(`/documents/${res.source_id}`);
       } catch (err) {
-        const reason = isConsentRequired(err)
-          ? t("AI 처리 동의가 필요합니다")
-          : err instanceof ApiError && err.status !== 0
-            ? err.message
-            : t("올리지 못했습니다(네트워크)");
+        const reason = uploadFailReason(err, t);
         update(item.key, { kind: "failed", reason });
       }
     }

@@ -152,8 +152,8 @@ def main() -> int:
     est_total = sum(e.get("usd", 0.0) for e in estimates.values())
     print(f"  최초 구조 확인 {milestones.get('structure_first', 0):.0f}s · 최초 원자문서 {milestones.get('first_atoms', 0):.0f}s · "
           f"최초 그래프 노드 {milestones.get('first_nodes', 0):.0f}s · 전체 {ingest_sec:.0f}s")
-    print(f"  과금 전 비용 추정 합계: ${est_total:.3f} (문서 {len(estimates)}개, 임계치 "
-          f"{sorted({e.get('threshold') for e in estimates.values()})})")
+    print(f"  과금 전 비용 추정 합계: ${est_total:.3f} (문서 {len(estimates)}개, 예상 개념 "
+          f"{sum(e.get('concepts', 0) for e in estimates.values())}개)")
 
     section("문서별 결과")
     for sid, name in ids.items():
@@ -247,7 +247,6 @@ def main() -> int:
             "SELECT (SELECT count(*) FROM atomic_documents WHERE user_id=:u) atoms, "
             "(SELECT count(*) FROM entities WHERE user_id=:u) entities, "
             "(SELECT count(*) FROM concept_candidates WHERE user_id=:u) candidates, "
-            "(SELECT count(*) FROM concept_candidates WHERE user_id=:u AND entity_id IS NOT NULL) promoted, "
             "(SELECT count(*) FROM merge_suggestions WHERE user_id=:u AND status='pending') merges, "
             "(SELECT count(*) FROM relations WHERE user_id=:u) relations, "
             "(SELECT count(*) FROM cards WHERE user_id=:u) cards, "
@@ -255,10 +254,6 @@ def main() -> int:
             "(SELECT count(*) FROM document_sections WHERE user_id=:u) sections"
         ), {"u": me["id"]}).one()
         print(f"  집계: {dict(counts._mapping)}")
-        reasons = conn.execute(text(
-            "SELECT promoted_reason, count(*) FROM concept_candidates WHERE user_id=:u AND entity_id IS NOT NULL GROUP BY 1"
-        ), {"u": me["id"]}).all()
-        print(f"  승격 사유: {dict(reasons)}")
         preds = conn.execute(text(
             "SELECT predicate, count(*) FROM relations WHERE user_id=:u GROUP BY 1 ORDER BY 2 DESC"
         ), {"u": me["id"]}).all()

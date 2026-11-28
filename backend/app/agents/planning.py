@@ -13,9 +13,9 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.agents import graph_view, reviews
+from app.agents import doc_map, graph_view, reviews
 from app.core import cohort as cohort_core
-from app.core import planning
+from app.core import exam_plan, planning
 from app.core.fsrs_service import CardState, retrievability
 from app.models import AtomicDocument, Card, Entity, Milestone, PlanSuggestion, SourceDocument, Task
 from app.schemas import (
@@ -399,5 +399,65 @@ def apply_suggestion(db: Session, user_id: UUID, suggestion_id: UUID) -> PlanSug
 def dismiss_suggestion(db: Session, user_id: UUID, suggestion_id: UUID) -> PlanSuggestionOut:
     s = _owned_suggestion(db, user_id, suggestion_id)
     s.status, s.decided_at = "dismissed", datetime.now(UTC)
+    db.flush()
+    return suggestion_out(db, s)
+
+
+# --- 시험 학습 계획(11-28, 최종 개선 P0-2) — 코드가 짜고(LLM 없음) 제안 큐에 넣는다. 할 일은 사용자가 승인해야 생긴다 ---
+
+class NoScope(ValueError):
+    pass
+
+
+def _scope_units(db: Session, user_id: UUID, source_ids: list[UUID]) -> list[exam_plan.Unit]:
+    """시험 범위 자료의 커리큘럼(노트북 커리큘럼과 같은 순서·같은 학습 지도) → 아직 익숙하지 않은 개념이 남은 단원들.
+    앞 자료에서 나온 개념은 뒤 자료에서 다시 세지 않는다."""
+    docs = db.scalars(select(SourceDocument).where(
+        SourceDocument.user_id == user_id, SourceDocument.id.in_(source_ids), SourceDocument.status == "ready")).all()
+    docs = sorted(docs, key=lambda d: (d.week is None, d.week or 0, d.position is None, d.position or 0, d.created_at))
+    nodes = graph_view._load_nodes(db, user_id)
+    seen: set[UUID] = set()
+    units: list[exam_plan.Unit] = []
+
+    def flat(cs):
+        return [x for c in cs for x in (c, *flat(c.children))]
+
+    for d in docs:
+        m = doc_map.document_map(db, user_id, d.id, nodes=nodes)
+        stem = d.filename.rsplit(".", 1)[0]
+        for g in m.groups:
+            cs = [c for c in flat(g.concepts) if c.id not in seen]
+            seen.update(c.id for c in cs)
+            left = [c for c in cs if c.state != "mastered"]
+            label = g.label or "먼저 알아둘 개념"
+            units.append(exam_plan.Unit(d.id, f"{stem} · {label}", tuple(c.id for c in left), tuple(c.name for c in left)))
+    return units
+
+
+def exam_plan_suggestion(db: Session, user_id: UUID, milestone_id: UUID, *, tz: str = DEFAULT_TZ) -> PlanSuggestionOut:
+    """시험(마일스톤)까지 날짜별 공부 계획을 제안 하나로. 같은 시험의 앞선 대기 중 계획은 무시로 바꾼다(최신 하나만)."""
+    ms = _owned_milestone(db, user_id, milestone_id)
+    if not ms.source_ids:
+        raise NoScope("시험 범위 자료가 없습니다")
+    today, _tz = local_today(tz)
+    days = exam_plan.plan(_scope_units(db, user_id, list(ms.source_ids)), today=today, exam=ms.date)
+    ops = []
+    for d in days:
+        if d.review:
+            title, notes, src = f"{ms.title} 총복습 — 약한 개념·모의고사", None, None
+        else:
+            title = f"{ms.title} 준비 — " + ", ".join(u.title.split(" · ", 1)[-1] for u in d.units)
+            notes = "\n".join(f"{u.title}: {', '.join(u.concept_names)}" for u in d.units)
+            src = str(d.units[0].source_id)
+        ops.append({"op": "create", "target": "task", "fields": {
+            "title": title[:200], "notes": notes, "due_date": d.day.isoformat(), "source_id": src, "milestone_id": str(ms.id)}})
+    for old in db.scalars(select(PlanSuggestion).where(
+            PlanSuggestion.user_id == user_id, PlanSuggestion.kind == "exam_plan", PlanSuggestion.status == "pending")):
+        if (old.reason or {}).get("milestone_id") == str(ms.id):
+            old.status, old.decided_at = "dismissed", datetime.now(UTC)
+    concepts = sum(len(u.concept_ids) for d in days for u in d.units)
+    s = PlanSuggestion(user_id=user_id, kind="exam_plan", ops=ops, reason={
+        "milestone_id": str(ms.id), "days": len(days), "concepts": concepts, "exam_date": ms.date.isoformat()})
+    db.add(s)
     db.flush()
     return suggestion_out(db, s)

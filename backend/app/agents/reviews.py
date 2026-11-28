@@ -9,13 +9,13 @@ from datetime import UTC, datetime
 from pathlib import PurePath
 from uuid import UUID
 
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app.core import cohort
 from app.core.fsrs_service import CardState, build_scheduler, retrievability
 from app.core.fsrs_service import review as fsrs_review
-from app.models import AtomicDocument, Card, NodeMetric, ReviewLog, SourceDocument, UserSettings
+from app.models import AtomicDocument, Card, Entity, NodeMetric, ReviewLog, SourceDocument, UserSettings
 from app.schemas import CardDue, ReviewSessionOut
 
 
@@ -34,11 +34,22 @@ def _state_from_card(card: Card) -> CardState:
     )
 
 
+def _card_rows():
+    """카드 + 맥락(묻는 개념 이름, 개념이 없으면 근거 원자문서 제목) + 근거가 있는 곳(원본 문서·쪽·노트북) —
+    복습 화면의 "근거 보기"가 노트북의 그 쪽을 연다."""
+    return (
+        select(Card, func.coalesce(Entity.name, AtomicDocument.title), AtomicDocument.source_id, AtomicDocument.page_start,
+               SourceDocument.collection_id)
+        .join(AtomicDocument, AtomicDocument.id == Card.atomic_id)
+        .join(SourceDocument, SourceDocument.id == AtomicDocument.source_id)
+        .outerjoin(Entity, Entity.id == Card.entity_id)
+    )
+
+
 def due_cards(db: Session, user_id: UUID, limit: int = 20) -> list[CardDue]:
     now = datetime.now(UTC)
     rows = db.execute(
-        select(Card, AtomicDocument.title)
-        .join(AtomicDocument, AtomicDocument.id == Card.atomic_id)
+        _card_rows()
         .where(Card.user_id == user_id, Card.due <= now)
         .order_by(Card.due).limit(limit)
     ).all()
@@ -54,8 +65,7 @@ def cards_by_ids(db: Session, user_id: UUID, card_ids: list[UUID]) -> list[CardD
     if not card_ids:
         return []
     rows = db.execute(
-        select(Card, AtomicDocument.title)
-        .join(AtomicDocument, AtomicDocument.id == Card.atomic_id)
+        _card_rows()
         .where(Card.user_id == user_id, Card.id.in_(card_ids))
     ).all()
     order = {cid: i for i, cid in enumerate(card_ids)}
@@ -68,14 +78,16 @@ def _to_card_due(db: Session, user_id: UUID, rows, now: datetime) -> list[CardDu
     # 미리보기는 퍼징 없이 — 퍼징을 켜면 버튼에 "16일"이라 쓰고 실제로는 20일로 잡힐 수 있다.
     preview = _scheduler_for_user(db, user_id, enable_fuzzing=False)
     out = []
-    for c, title in rows:
+    for c, title, source_id, page_start, collection_id in rows:
         state = _state_from_card(c)
         r = retrievability(state, scheduler, now=now) if c.last_review else None
         out.append(CardDue(
             id=c.id, question=c.question, answer=c.answer, card_type=c.card_type,
             distractors=c.distractors, due=c.due, retrievability=r,
-            intervals=_preview_intervals(state, preview, now), context=title, atomic_id=c.atomic_id,
+            intervals=_preview_intervals(state, preview, now), context=title, source_id=source_id,
+            page=page_start + 1 if page_start is not None else None, collection_id=collection_id,
             display_translation=c.display_translation,
+            feedback={1: "up", -1: "down"}.get(c.feedback or 0),
         ))
     return out
 
@@ -94,6 +106,17 @@ def _preview_intervals(state: CardState, scheduler, now: datetime) -> dict[int, 
 
 class CardNotFound(LookupError):
     pass
+
+
+def card_feedback(db: Session, user_id: UUID, card_id: UUID, vote: str | None, reason: str | None) -> None:
+    """카드 👍/👎 — 마지막 판단만 남긴다. 이유는 👎일 때만. 남의 카드는 없는 것처럼."""
+    card = db.get(Card, card_id)
+    if card is None or card.user_id != user_id:
+        raise CardNotFound(str(card_id))
+    card.feedback = {"up": 1, "down": -1}.get(vote or "")
+    card.feedback_reason = reason if vote == "down" else None
+    card.feedback_at = datetime.now(UTC) if vote else None
+    db.commit()
 
 
 def review_card(db: Session, user_id: UUID, card_id: UUID, rating: int, latency_ms: int | None) -> dict:

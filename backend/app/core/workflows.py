@@ -12,11 +12,10 @@ from typing import Literal
 
 Workflow = Literal["concepts", "expressions"]
 
-ROUTES: dict[str, Workflow] = {
-    "theory": "concepts",
-    "engineering": "concepts",
-    "quantitative": "concepts",
-    "history": "concepts",
+ROUTES: dict[str, Workflow] = {   # 공부 방식(core/profiles v2, 11-28) → 워크플로
+    "concept": "concepts",
+    "procedure": "concepts",
+    "memorize": "concepts",
     "language": "expressions",
 }
 DEFAULT: Workflow = "concepts"

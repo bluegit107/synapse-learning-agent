@@ -59,6 +59,14 @@ def test_valid_json_parsed():
     assert res.attempts == 1
 
 
+def test_max_tokens_caps_output_only_when_asked():
+    """폭주 출력(같은 말 반복, 실측 4만 토큰) 상한 — 준 호출에만 붙는다."""
+    t = FakeTransport(['{"title":"a","count":1}'])
+    client(t).structured(Out, system="s", user="u", max_tokens=1500)
+    client(t).structured(Out, system="s", user="u")
+    assert t.calls[0]["max_tokens"] == 1500 and "max_tokens" not in t.calls[1]
+
+
 def test_markdown_fences_tolerated():
     """strict 모드에서도 일부 프로바이더가 펜스를 붙여 보낸다."""
     t = FakeTransport(['```json\n{"title":"a","count":1}\n```'])

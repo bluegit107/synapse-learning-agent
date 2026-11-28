@@ -3,14 +3,13 @@ import hashlib
 from pathlib import Path
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, UploadFile, status
+from fastapi import APIRouter, Depends, HTTPException, Response, UploadFile, status
 from fastapi.responses import FileResponse
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.agents import concept_review, concepts, doc_delete, doc_map
-from app.agents._shared import default_embedding_provider
 from app.agents.pipeline import enqueue_continue, enqueue_upload, is_active
 from app.agents.usage import UsageLimitError, ensure_budget
 from app.api.deps import consented_user, current_user
@@ -19,32 +18,22 @@ from app.core.parsing import SUPPORTED_TYPES
 from app.db import get_db
 from app.models import (
     AtomicDocument,
-    AtomicDocumentTag,
-    Card,
     DocumentSection,
-    Entity,
     Mention,
     SourceDocument,
-    Tag,
     User,
 )
 from app.schemas import (
-    AtomicCardOut,
-    AtomicDetailOut,
-    AtomicEntityOut,
-    AtomicSummaryOut,
-    ConceptCandidateOut,
+    AtomicLocationOut,
     ConceptReviewAddRequest,
     ConceptReviewEditRequest,
     ConceptReviewLogOut,
     ConceptReviewOut,
     ConceptSuggestionOut,
-    ConfirmRequest,
     DocumentMapOut,
     DocumentStructureOut,
     DocumentTextOut,
     ProfileRequest,
-    PromoteRequest,
     SourceDocumentOut,
     UploadResponse,
 )
@@ -163,7 +152,7 @@ def list_documents(db: Session = Depends(get_db), user: User = Depends(current_u
             id=doc.id, filename=doc.filename, status=doc.status, lang=doc.lang,
             created_at=doc.created_at, atomic_count=count, error=doc.error,
             progress=_with_concepts(_progress(doc, speed), mentioned.get(doc.id, 0)), estimate=doc.estimate, warning=doc.warning,
-            section_count=section_counts.get(doc.id, 0), promotion_threshold=doc.promotion_threshold,
+            section_count=section_counts.get(doc.id, 0),
             file_type=doc.file_type, page_count=doc.page_count,
             profile=doc.profile, profile_confidence=doc.profile_confidence, profile_source=doc.profile_source,
             collection_id=doc.collection_id, doc_profile=doc.doc_profile, week=doc.week, position=doc.position,
@@ -288,9 +277,9 @@ def set_document_profile(
 
 @router.post("/{source_id}/confirm", response_model=SourceDocumentOut)
 def confirm_document(
-    source_id: UUID, req: ConfirmRequest, db: Session = Depends(get_db), user: User = Depends(consented_user),
+    source_id: UUID, db: Session = Depends(get_db), user: User = Depends(consented_user),
 ) -> SourceDocumentOut:
-    """과금 전 확인 → 심층 처리 시작. 승격 임계치 변경·핵심 개념 수동 지정을 함께 받는다.
+    """과금 전 확인 → 심층 처리 시작.
     사용량 한도에 이미 닿았으면 시작하지 않는다 — 실측(2026-11-01)에서 처리는 한도를 보지 않아 창을 넘겼다."""
     try:
         ensure_budget(db, user.id)
@@ -298,7 +287,7 @@ def confirm_document(
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS,
                             {"code": "usage_limit", "resets_at": exc.resets_at.isoformat() if exc.resets_at else None}) from None
     try:
-        doc = concepts.confirm(db, user.id, source_id, req.promotion_threshold, req.pinned_concepts)
+        doc = concepts.confirm(db, user.id, source_id)
     except concepts.NotFound:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "document not found") from None
     except concepts.InvalidState as exc:
@@ -334,32 +323,6 @@ def delete_document(source_id: UUID, db: Session = Depends(get_db), user: User =
     return Response(status_code=204)
 
 
-@router.get("/{source_id}/concepts", response_model=list[ConceptCandidateOut])
-def document_concepts(
-    source_id: UUID,
-    promoted: bool | None = None,
-    limit: int = Query(100, ge=1, le=1000),
-    db: Session = Depends(get_db),
-    user: User = Depends(current_user),
-) -> list[ConceptCandidateOut]:
-    """이 문서의 후보 개념(승격 여부·빈도·제목 등장). promoted=false로 수동 지정할 후보를 고른다."""
-    try:
-        return concepts.candidates(db, user.id, source_id, promoted=promoted, limit=limit)
-    except concepts.NotFound:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "document not found") from None
-
-
-@router.post("/concepts/promote")
-def promote_concept(req: PromoteRequest, db: Session = Depends(get_db), user: User = Depends(consented_user)) -> dict:
-    """후보를 핵심 개념으로 수동 지정(즉시 승격). 대상 아님 — 병합·링크가 아니라 새 노드 생성이다."""
-    try:
-        entity = concepts.promote_now(db, user.id, req.norm_key, default_embedding_provider().embed)
-    except concepts.NotFound:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "concept candidate not found") from None
-    db.commit()
-    return {"entity_id": str(entity.id), "name": entity.name}
-
-
 def _doc_out(db: Session, doc: SourceDocument) -> SourceDocumentOut:
     count = db.scalar(select(func.count()).select_from(AtomicDocument).where(AtomicDocument.source_id == doc.id)) or 0
     sections = db.scalar(select(func.count()).select_from(DocumentSection).where(DocumentSection.source_id == doc.id)) or 0
@@ -367,7 +330,7 @@ def _doc_out(db: Session, doc: SourceDocument) -> SourceDocumentOut:
         id=doc.id, filename=doc.filename, status=doc.status, lang=doc.lang, created_at=doc.created_at,
         atomic_count=count, error=doc.error,
         progress=_progress(doc, concepts.processing_speed(db, doc.user_id) if doc.status == "indexing" else None),
-        estimate=doc.estimate, warning=doc.warning, section_count=sections, promotion_threshold=doc.promotion_threshold,
+        estimate=doc.estimate, warning=doc.warning, section_count=sections,
         doc_profile=doc.doc_profile, collection_id=doc.collection_id, week=doc.week, position=doc.position,
     )
 
@@ -381,65 +344,16 @@ def _progress(doc: SourceDocument, speed):
     return concepts.with_estimate(p, speed) if speed is not None and doc.status == "indexing" else p
 
 
-@router.get("/{source_id}/atomics", response_model=list[AtomicSummaryOut])
-def list_atomics(
-    source_id: UUID, db: Session = Depends(get_db), user: User = Depends(current_user),
-) -> list[AtomicSummaryOut]:
-    source = db.get(SourceDocument, source_id)
-    if source is None or source.user_id != user.id:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "document not found")
-
-    atomics = db.scalars(
-        select(AtomicDocument).where(AtomicDocument.source_id == source_id)
-        .order_by(AtomicDocument.order_in_source)
-    ).all()
-    tag_rows = db.execute(
-        select(AtomicDocumentTag.atomic_id, Tag.name)
-        .join(Tag, Tag.id == AtomicDocumentTag.tag_id)
-        .where(AtomicDocumentTag.atomic_id.in_([a.id for a in atomics]))
-    ).all() if atomics else []
-    tags_by_atomic: dict[UUID, list[str]] = {}
-    for atomic_id, tag_name in tag_rows:
-        tags_by_atomic.setdefault(atomic_id, []).append(tag_name)
-
-    return [
-        AtomicSummaryOut(
-            id=a.id, title=a.title, body_md=a.body_md, order_in_source=a.order_in_source,
-            tags=tags_by_atomic.get(a.id, []), page=None if a.page_start is None else a.page_start + 1,
-        )
-        for a in atomics
-    ]
-
-
-@atomics_router.get("/{atomic_id}", response_model=AtomicDetailOut)
+@atomics_router.get("/{atomic_id}", response_model=AtomicLocationOut)
 def get_atomic(
     atomic_id: UUID, db: Session = Depends(get_db), user: User = Depends(current_user),
-) -> AtomicDetailOut:
+) -> AtomicLocationOut:
+    """원자문서의 원문 위치 — 옛 주소(/open?atom=, 인용 하이라이트)를 노트북 원문 쪽으로 옮기는 데만 쓴다."""
     atomic = db.get(AtomicDocument, atomic_id)
     if atomic is None or atomic.user_id != user.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "atomic document not found")
-
-    tag_names = [
-        row[0] for row in db.execute(
-            select(Tag.name).join(AtomicDocumentTag, AtomicDocumentTag.tag_id == Tag.id)
-            .where(AtomicDocumentTag.atomic_id == atomic_id)
-        ).all()
-    ]
-    entities = db.execute(
-        select(Entity).join(Mention, Mention.entity_id == Entity.id).where(Mention.atomic_id == atomic_id)
-    ).scalars().all()
-    cards = db.scalars(select(Card).where(Card.atomic_id == atomic_id)).all()
     source = db.get(SourceDocument, atomic.source_id)
-    section = db.get(DocumentSection, atomic.section_id) if atomic.section_id else None
-
-    return AtomicDetailOut(
-        source_id=atomic.source_id, source_filename=source.filename if source else None,
-        section_path=list(section.path) if section else [],
+    return AtomicLocationOut(
+        id=atomic.id, title=atomic.title, source_id=atomic.source_id, source_filename=source.filename if source else None,
         page=None if atomic.page_start is None else atomic.page_start + 1, anchor_text=atomic.anchor_text,
-        id=atomic.id, title=atomic.title, body_md=atomic.body_md, tags=tag_names,
-        entities=[AtomicEntityOut(id=e.id, name=e.name, entity_type=e.entity_type) for e in entities],
-        cards=[
-            AtomicCardOut(id=c.id, card_type=c.card_type, question=c.question, due=c.due, state=c.state)
-            for c in cards
-        ],
     )

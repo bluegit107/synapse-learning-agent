@@ -119,3 +119,32 @@ def test_openrouter_web_search_parses_citations_and_falls_back(monkeypatch):
     out = s.search("word2vec negative sampling", max_results=5)
     assert len(out) == 2 and s.last_cost_usd == pytest.approx(0.0084)
     assert bodies[0]["tools"][0]["type"] == "openrouter:web_search" and bodies[1]["plugins"][0]["id"] == "web"
+
+
+@pytest.mark.db
+def test_notebook_question_searches_first_and_only_in_that_notebook(db, nb):
+    """노트북 질문은 코드가 먼저 찾는다(판단 모델 걸음 1회 절약), 검색은 그 노트북 자료만 — 다른 노트북의 같은 글은 나오지 않는다(11-16 검토)."""
+    user, os_nb, dl_nb, emb = nb
+    other = SourceDocument(user_id=user.id, filename="dl-notes.pdf", file_type="pdf", content_hash=uuid.uuid4().hex,
+                           storage_path="/dev/null", status="ready", collection_id=dl_nb.id)
+    db.add(other)
+    db.flush()
+    db.add(AtomicDocument(user_id=user.id, source_id=other.id, title="교착 상태(딥러닝 노트)", body_md=BODY, order_in_source=0,
+                          dense=emb.embed([BODY])[0]))
+    db.commit()
+    llm = MockLLMProvider()
+    llm.register_steps("완료")
+    llm.register("AssistantComposeOut", AssistantComposeOut(claims=[AssistantComposeClaim(text=BODY, refs=["S1"])]))
+    q = "교착 상태 조건은?"
+    out = assistant.run(q + "\n\n[방금 강의 녹음] 과제는 다음 주까지 만들어 오세요", user.id, db=db, llm=llm, embedder=emb,
+                        collection_id=os_nb.id)
+    assert out.trace[0].tool == "search_documents" and out.trace[0].arguments == {"query": q}   # 녹음 조각은 검색어에서 뺀다
+    steps = [c for c in llm.calls if "tool_step" in c]
+    assert len(steps) == 1 and steps[0]["tool_step"] == 4        # 시스템·질문·미리 찾기 호출·결과를 본 채로 한 걸음
+    assert out.grounded and {s.title for s in out.sources} == {"교착 상태 조건"}
+    # 할 일 요청은 미리 찾지 않는다(모델이 일정·제안 도구를 고른다)
+    llm2 = MockLLMProvider()
+    llm2.register_steps("완료")
+    llm2.register("AssistantComposeOut", AssistantComposeOut(claims=[]))
+    out2 = assistant.run("다음 주 금요일까지 복습 할 일 추가해줘", user.id, db=db, llm=llm2, embedder=emb, collection_id=os_nb.id)
+    assert not out2.trace or out2.trace[0].tool != "search_documents"

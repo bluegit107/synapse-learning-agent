@@ -128,6 +128,38 @@ def test_note_cues_and_checks():
     assert note_problem(LectureNoteOut(note="과제 공지: 다음 주 화요일", quote="과제는 다음 주 화요일에"), heard) is None
     assert note_problem(LectureNoteOut(note="가" * 120, quote=""), heard)
     assert note_problem(LectureNoteOut(note="x", quote="전혀 없는 말을 지어냄"), heard)
+    assert note_problem(LectureNoteOut(note="과제 공지", quote=""), heard)   # 빈 quote는 근거 확인을 건너뛰었다(11-16 검토)
+
+
+def test_note_sees_slide_and_anchor_must_be_on_slide(db, client, monkeypatch):
+    """메모가 지금 쪽 슬라이드 글을 보고(되풀이 금지·자리 잡기), anchor는 슬라이드에 실제로 있는 줄만 넘긴다(11-16 검토)."""
+    from app.core.mock_llm import HeuristicMockLLMProvider as Mock
+    from app.models import DocumentPage
+    from app.schemas import LectureNoteOut
+
+    h, me = _login(client, db)
+    nb, doc = _notebook(client, h), _doc(db, me, "rec.pdf")
+    db.add(DocumentPage(source_id=doc.id, page=4, user_id=me.id, reason="scanned", model="test",
+                        text_md="Negative Sampling\n- sample k negatives per positive pair"))
+    db.commit()
+    rec = client.post("/recordings/import", headers=h, json={"collection_id": nb["id"], "source_id": str(doc.id),
+                      "text": "[00:00] negative sampling is important for the assignment"}).json()
+    seen: list[str] = []
+    real = Mock.structured
+
+    def spy(self, schema, *, system, user, **kw):
+        seen.append(user)
+        return real(self, schema, system=system, user=user, **kw)
+
+    monkeypatch.setattr(Mock, "structured", spy)
+    note = lecture.suggest_note(db, me.id, rec["id"], doc.id, 5, llm=Mock())   # 화면 5쪽 = 0-기준 4쪽
+    assert "## 지금 쪽 슬라이드\nNegative Sampling" in seen[0]
+    assert note.anchor == "Negative Sampling"
+    monkeypatch.setattr(Mock, "structured", lambda self, schema, **kw: type("R", (), {
+        "parsed": LectureNoteOut(note="과제 공지", quote="negative sampling is important", anchor="지어낸 줄"),
+        "usage": None, "attempts": 1})())
+    assert lecture.suggest_note(db, me.id, rec["id"], doc.id, 5, llm=Mock()).anchor is None
+    assert lecture.slide_text(db, doc, 9) == ""   # 비전 쪽도 PDF도 없으면 빈 글 — 메모는 그대로 만든다
 
 
 def test_week_shows_in_list_and_documents_can_be_reordered(db, client):

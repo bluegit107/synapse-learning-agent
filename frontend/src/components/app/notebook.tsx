@@ -3,49 +3,53 @@
 // 노트북 — 과목 하나. NotebookLM의 세 칸을 따른다: 왼쪽 자료(주차별)·녹음 | 가운데 원문(필기)·지도·복습·녹음·정리 | 오른쪽 채팅·스튜디오.
 // 그래프·학습률·도우미 맥락은 이 노트북 안에서만(다른 노트북과 섞지 않는다). 기존 기능은 그대로 끼운다:
 // 배우는 길·그래프 = 옛 서재(Workspace, 이 노트북 문서만 — 원문은 노트북 원문 탭에서), 복습 = 복습 허브(이 노트북 범위), 채팅 = 학습 도우미(collection_id).
+import { precheck, uploadFailReason } from "@/components/upload-form";
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppBar, IconButton } from "@/components/app/app-bar";
 import { CourseInfoList } from "@/components/app/course-info";
 import { DocumentView } from "@/components/documents/document-view";
 import { LearnHead } from "@/components/app/learn-head";
-import { CurriculumView } from "@/components/reader/learning-map";
+import { NotebookCurriculum } from "@/components/reader/learning-map";
 import { NotebookChat } from "@/components/app/notebook-chat";
 import { NotebookReader } from "@/components/app/notebook-reader";
-import { quizOutput, Studio, STUDIO_ICON, StudioView, useStudioOutputs, type StudioOutput } from "@/components/app/studio";
+import { quizOutput, Studio, STUDIO_ICON, StudioView, type StudioOutput } from "@/components/app/studio";
 import { Icon } from "@/components/icon";
+import { CardSession, type CardSessionSpec } from "@/components/review/card-session";
 import { ReviewHub } from "@/components/review/hub";
 import { tk, useT } from "@/i18n";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
+import { NotebookNavProvider, type NotebookNav } from "@/lib/notebook-nav";
 import { saveContinue, takeAsk } from "@/lib/notebook-state";
 import { formatClock, useRecorder } from "@/lib/recorder";
-import { stashSession } from "@/lib/review-session";
 import type { CollectionOut, RecordingOut, SourceDocumentOut, TranscriptSegmentOut } from "@/lib/types";
 
 const Workspace = dynamic(() => import("@/components/workspace/workspace").then((m) => m.Workspace), { ssr: false });
 
 // 가운데 = 편집기식 탭(2026-11-01): 고정 탭(원문·학습 지도·복습) + 연 것(녹음·퀴즈·정리 — × 로 닫는다).
 // 큰 화면이 필요한 것은 모두 가운데에 '열린다' — 없던 탭이 갑자기 생기는 게 아니라 VS Code·브라우저처럼 연 것이 탭이 된다.
-type Pinned = "reader" | "learn" | "review";
+type Pinned = "course" | "reader" | "learn" | "review";
 type Opened =
   | { key: string; kind: "recording"; title: string; rec: RecordingOut; focus: { tMs: number; nonce: number } | null }
   | { key: string; kind: "output"; title: string; output: StudioOutput }
-  | { key: string; kind: "doc"; title: string; docId: string };   // 자료 처리·정보(옛 /documents/[id]) — 확인·취소·유형·목차·지우기
+  | { key: string; kind: "doc"; title: string; docId: string }   // 자료 처리·정보(옛 /documents/[id]) — 확인·취소·유형·목차·지우기
+  | { key: string; kind: "cards"; title: string; spec: NonNullable<CardSessionSpec> };   // 카드 복습 — 근거를 보고 돌아와도 그 카드에 그대로
 const MAX_OPENED = 8;
+// 전사 재생(×1·5·20)은 자동 메모를 지난 강의로 시험하는 개발 도구다 — 소리를 틀지 않아 사용자에게는 뜻 모를 단추였다(2026-11-17). 운영 빌드에서는 숨긴다
+const DEV_REPLAY = process.env.NODE_ENV !== "production";
 const PANEL_KEY = "synapse.nb.panels";
 
 export function Notebook({ id }: { id: string }) {
   const t = useT();
-  const router = useRouter();
   const rec = useRecorder();
   const [col, setCol] = useState<CollectionOut | null>(null);
   const [missing, setMissing] = useState(false);
   const [docs, setDocs] = useState<SourceDocumentOut[]>([]);
   const [recs, setRecs] = useState<RecordingOut[]>([]);
-  const [active, setActive] = useState<string>("reader");   // Pinned 또는 Opened.key
+  // 처음 보는 화면은 노트북 커리큘럼(11-28 P0-1 — 그래프 대신 '무엇을 어떤 순서로'). 자료 주소(?doc=)로 들어오면 원문
+  const [active, setActive] = useState<string>("course");   // Pinned 또는 Opened.key
   const [opened, setOpened] = useState<Opened[]>([]);
   const [learnView, setLearnView] = useState<"map" | "graph">("map");
   const [netAll, setNetAll] = useState(true);   // 관계망 범위 — 기본은 노트북의 모든 자료, 자료를 고르면 그 자료만
@@ -58,7 +62,7 @@ export function Notebook({ id }: { id: string }) {
     const i = opened.findIndex((x) => x.key === key);
     const rest = opened.filter((x) => x.key !== key);
     setOpened(rest);
-    if (active === key) setActive(rest[Math.max(0, i - 1)]?.key ?? "reader");
+    if (active === key) setActive(rest[Math.max(0, i - 1)]?.key ?? "course");
   };
   const openRecording = (r: RecordingOut, focus: { tMs: number; nonce: number } | null = null) =>
     open({ key: `rec:${r.id}`, kind: "recording", title: r.title, rec: r, focus });
@@ -84,9 +88,9 @@ export function Notebook({ id }: { id: string }) {
   const [panels, setPanels] = useState({ left: true, right: true });
   const [lastSegs, setLastSegs] = useState<TranscriptSegmentOut[]>([]);
   const [handed, setHanded] = useState<string | null>(null);   // 로비 도우미가 넘긴 질문 — 채팅이 받아 바로 묻는다
-  const [outputs, setOutputs] = useStudioOutputs(id);
   const fileRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
+  const [uploadErrors, setUploadErrors] = useState<string[]>([]);
   const transcriptRef = useRef<HTMLInputElement>(null);
   const importTranscript = async (f: File | undefined) => {
     if (!f) return;
@@ -122,9 +126,11 @@ export function Notebook({ id }: { id: string }) {
     }
     setDocId(q.get("doc"));
     setStartPage(Number(q.get("page")) || null);
+    if (q.get("doc")) setActive("reader");
     // 알림·다른 화면에서 온 주소: ?open=learn(학습 지도) · ?open=doc&doc=…(자료 처리·정보)
     const want = q.get("open");
-    if (want === "learn") openLearn("map");
+    if (want === "learn" || want === "map") openLearn("map");
+    else if (want === "graph") openLearn("graph");
     else if (want === "doc" && q.get("doc")) openDocTab(q.get("doc")!, t("자료"));
     try {
       const p = JSON.parse(localStorage.getItem(PANEL_KEY) ?? "null");
@@ -169,8 +175,12 @@ export function Notebook({ id }: { id: string }) {
   }, [recStatus, loadRecs]);
 
   const recordingHere = rec.status !== "idle" && rec.collectionId === id;
+  // 녹음기에 지금 보는 자료·쪽을 알린다 — 녹음을 시작한 때·자료를 바꾼 때도(쪽은 원문이 바뀔 때마다 onPage가)
+  const viewedPage = useRef<number | null>(null);
   useEffect(() => {
-    if (recordingHere) rec.setSource(docId);
+    if (!recordingHere) return;
+    rec.setSource(docId);
+    rec.setPage(viewedPage.current);
   }, [recordingHere, docId, rec]);
 
   const setPanel = (side: "left" | "right") =>
@@ -185,6 +195,7 @@ export function Notebook({ id }: { id: string }) {
     });
 
   const openDoc = (d: string, page: number | null = null) => {
+    if (d !== docId) viewedPage.current = page;   // 다른 자료의 쪽이 남지 않게
     setDocId(d);
     setStartPage(page);
     setActive("reader");
@@ -195,20 +206,34 @@ export function Notebook({ id }: { id: string }) {
     window.history.replaceState(null, "", url);
   };
   const onPage = useCallback((p: number) => {
+    viewedPage.current = p;
     if (recordingHere) rec.setPage(p);
     if (col && doc) saveContinue({ notebookId: id, notebookName: col.name, docId: doc.id, docName: doc.filename, page: p, at: Date.now() });
   }, [recordingHere, rec, col, doc, id]);
 
+  // 파일마다 따로 — 하나가 실패해도 나머지는 올리고, 실패는 이름·이유로 보인다(크기·형식은 보내기 전에 거름 — upload-form과 같은 검사)
   const upload = async (files: FileList | null) => {
     if (!files?.length) return;
     setUploading(true);
+    setUploadErrors([]);
     try {
       let last: { id: string; name: string } | null = null;
+      const failed: string[] = [];
       for (const f of Array.from(files)) {
-        const r = await api.uploadDocument(f);
-        await api.moveDocument(r.source_id, id);
-        last = { id: r.source_id, name: f.name };
+        const bad = precheck(f, t);
+        if (bad) {
+          failed.push(`${f.name} — ${bad}`);
+          continue;
+        }
+        try {
+          const r = await api.uploadDocument(f);
+          await api.moveDocument(r.source_id, id);
+          last = { id: r.source_id, name: f.name };
+        } catch (e) {
+          failed.push(`${f.name} — ${uploadFailReason(e, t)}`);
+        }
       }
+      setUploadErrors(failed);
       await loadDocs();
       if (last) openDocTab(last.id, last.name);   // 올린 자료의 처리 확인(비용·계속)을 노트북 안에서 — 예전엔 옛 문서 화면으로 가야 했다
     } finally {
@@ -226,8 +251,32 @@ export function Notebook({ id }: { id: string }) {
     );
   }
 
+  // 안쪽 화면(복습·퀴즈·지도·채팅)이 원문·개념을 열고 카드 복습을 시작하는 길 — 모두 이 노트북의 탭으로(lib/notebook-nav)
+  const nav: NotebookNav = {
+    openSource: (sid, p) => openDoc(sid, p),
+    openConcept: () => openLearn("graph"),
+    startCards: (ids, label) => open({ key: `cards:${Date.now()}`, kind: "cards", title: label, spec: { card_ids: ids, label, source: "scoped" } }),
+  };
+
+  // 첫 녹음 전에 한 번 — 녹음 방침 확인과 음성을 남기지 않는다는 안내(11-28 법·정책 검토: 통신비밀보호법·강의 저작권·교수님 목소리)
+  const recordingOk = () => {
+    try {
+      if (localStorage.getItem("synapse.rec.ack")) return true;
+    } catch {
+      // 저장소를 못 쓰면 매번 묻는다
+    }
+    const ok = window.confirm(t("수업 녹음은 학교와 교수님의 녹음 방침을 확인한 뒤에 해 주세요. 녹음은 글로만 남고 음성 파일은 저장하지 않습니다. 계속할까요?"));
+    if (ok) {
+      try {
+        localStorage.setItem("synapse.rec.ack", "1");
+      } catch {
+        // 무시
+      }
+    }
+    return ok;
+  };
   const recBtn = rec.status === "idle" || rec.status === "error" ? (
-    <button type="button" onClick={() => col && void rec.start({ collectionId: id, notebookName: col.name, sourceId: docId })}
+    <button type="button" onClick={() => col && recordingOk() && void rec.start({ collectionId: id, notebookName: col.name, sourceId: docId })}
       className="mr-1 flex h-9 items-center gap-1.5 rounded-full border border-line px-3 text-ui text-state-weak hover:bg-state-weak/10">
       <Icon name="mic" size={15} /> {t("녹음")}
     </button>
@@ -240,6 +289,7 @@ export function Notebook({ id }: { id: string }) {
   );
 
   return (
+    <NotebookNavProvider value={nav}>
     <div className="flex h-dvh flex-col">
       <AppBar
         crumbs={
@@ -272,6 +322,12 @@ export function Notebook({ id }: { id: string }) {
               </span>
               <input ref={fileRef} type="file" multiple hidden accept=".pdf,.docx,.txt,.md" onChange={(e) => void upload(e.target.files)} />
             </div>
+            {uploadErrors.length > 0 && (
+              <div role="alert" className="mx-2 mb-2 flex items-start gap-1.5 rounded-md border border-line bg-surface px-2 py-1.5 text-meta">
+                <ul className="error-text min-w-0 flex-1 space-y-0.5">{uploadErrors.map((m) => <li key={m}>{m}</li>)}</ul>
+                <button type="button" onClick={() => setUploadErrors([])} aria-label={t("닫기")} className="text-ink-muted hover:text-ink"><Icon name="x" size={13} /></button>
+              </div>
+            )}
             <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
               <WeekGroups docs={mine} active={active === "reader" ? docId : null} onChanged={loadDocs}
                 onOpen={(d) => openDoc(d)}
@@ -284,7 +340,8 @@ export function Notebook({ id }: { id: string }) {
                 </button>
                 <input ref={transcriptRef} type="file" hidden accept=".txt,.srt,.vtt,.md" onChange={(e) => void importTranscript(e.target.files?.[0])} />
               </div>
-              {recs.length === 0 && <p className="px-2 text-meta text-ink-faint">–</p>}
+              {recordingHere && !rec.replay && <LiveTranscript segments={rec.segments} pending={rec.pending} />}
+              {recs.length === 0 && !recordingHere && <p className="px-2 text-meta text-ink-faint">–</p>}
               {recs.map((r) => (
                 <button key={r.id} type="button"
                   onClick={() => api.getRecording(r.id).then((full) => openRecording(full))}
@@ -305,6 +362,7 @@ export function Notebook({ id }: { id: string }) {
           <div data-ui className="flex h-11 flex-none items-center gap-1 border-b border-line px-2">
             <div role="tablist" className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
               {([
+                ["course", "list", tk("커리큘럼")],
                 ["reader", "file", tk("원문")],
                 ["learn", "timeline", tk("학습 지도")],
                 ["review", "chart", tk("학습 현황")],
@@ -319,7 +377,7 @@ export function Notebook({ id }: { id: string }) {
                 <span key={o.key} role="tab" aria-selected={active === o.key}
                   className={cn("group flex h-8 max-w-48 flex-none items-center rounded-md pl-2.5 text-ui", active === o.key ? "bg-sunken text-ink" : "text-ink-muted hover:text-ink")}>
                   <button type="button" onClick={() => setActive(o.key)} className="flex min-w-0 items-center gap-1.5" title={o.title}>
-                    <Icon name={o.kind === "recording" ? "mic" : o.kind === "doc" ? "file" : STUDIO_ICON[o.output.kind]} size={14} />
+                    <Icon name={o.kind === "recording" ? "mic" : o.kind === "doc" ? "file" : o.kind === "cards" ? "chart" : STUDIO_ICON[o.output.kind]} size={14} />
                     <span className="truncate">{o.kind === "doc" ? (mine.find((m) => m.id === o.docId)?.filename ?? o.title) : o.title}</span>
                   </button>
                   <button type="button" onClick={() => close(o.key)} aria-label={t("닫기")} title={t("닫기")}
@@ -394,34 +452,25 @@ export function Notebook({ id }: { id: string }) {
                 </div>
               </div>
             )}
+            {active === "course" && (
+              <div className="h-full overflow-y-auto">
+                {mine.length === 0 ? <EmptyState onUpload={() => fileRef.current?.click()} /> : <NotebookCurriculum notebookId={id} refreshKey={docs}
+                  onPickConcept={(sid) => {
+                    setDocId(sid);
+                    openLearn("map");
+                  }}
+                  onOpenSource={(sid, p) => openDoc(sid, p)} />}
+              </div>
+            )}
             {active === "review" && (
               <div className="h-full overflow-y-auto px-6 py-6">
-                {/* 커리큘럼 — 옛 '배우는 길'을 거의 그대로(단원·번호·먼저·설명·상태 점·단원 퀴즈), 자료 하나를 고른다 */}
-                {readyDocs.length > 0 && (
-                  <section data-ui className="mb-8">
-                    <h2 className="mb-2 text-ui font-semibold text-ink-muted">{t("커리큘럼")}</h2>
-                    {curDoc && (
-                      <div className="lm-curriculum">
-                        <CurriculumView sourceId={curDoc}
-                          onPickConcept={() => {
-                            setDocId(curDoc);
-                            openLearn("map");
-                          }}
-                          onOpenSource={(p) => openDoc(curDoc, p)} />
-                      </div>
-                    )}
-                  </section>
-                )}
                 <ReviewHub collectionId={id} hidePath
                   onOpenDoc={(sid) => {
                     setDocId(sid);
                     openLearn("map");
                   }}
                   onOpenConcept={() => openLearn("graph")}
-                  onStart={(ids, label) => {
-                  stashSession({ source: "scoped", label, card_ids: ids });
-                  router.push("/review");
-                }} />
+                  onStart={nav.startCards} />
               </div>
             )}
             {/* 연 탭은 닫을 때까지 살려 둔다 — 퀴즈를 풀다 원문을 보고 돌아와도 그 문제에 그대로 */}
@@ -443,9 +492,15 @@ export function Notebook({ id }: { id: string }) {
                         }} />
                     </div>
                   </div>
+                ) : o.kind === "cards" ? (
+                  <div className="h-full overflow-y-auto">
+                    <div className="mx-auto max-w-[720px] px-6 py-6">
+                      <CardSession spec={o.spec} active={active === o.key} onExit={() => close(o.key)} />
+                    </div>
+                  </div>
                 ) : o.kind === "recording" ? (
                   <RecordingView rec={o.rec} focus={o.focus} onOpenPage={(sid, p) => openDoc(sid, p)}
-                    canReplay={rec.status === "idle" && !!o.rec.source_id && o.rec.segments.length > 0}
+                    canReplay={DEV_REPLAY && rec.status === "idle" && !!o.rec.source_id && o.rec.segments.length > 0}
                     onReplay={(speed) => {
                       if (!col || !o.rec.source_id) return;
                       rec.replayRecording({ recording: o.rec, notebookName: col.name, speed });
@@ -477,7 +532,7 @@ export function Notebook({ id }: { id: string }) {
                 suggestions={[t("이번 주 핵심 정리"), t("헷갈리기 쉬운 개념"), t("예상 문제 3개")]}
                 onOpenSource={(sid, p) => openDoc(sid, p)} onOpenConcept={() => openLearn("graph")} />
             ) : (
-              <Studio notebookId={id} docs={mine} outputs={outputs} setOutputs={setOutputs} refreshKey={studioKey}
+              <Studio notebookId={id} refreshKey={studioKey}
                 onOpen={openOutput}
                 onMindmap={() => openLearn("graph")} />
             )}
@@ -485,6 +540,40 @@ export function Notebook({ id }: { id: string }) {
         )}
       </div>
     </div>
+    </NotebookNavProvider>
+  );
+}
+
+// 녹음 중 전사(2026-11-17) — 조각(15초)마다 서버 전사가 오는 대로 붙는다. 맨 아래를 보고 있을 때만 따라 내려간다(위로 올려 읽는 중이면 그대로)
+function LiveTranscript({ segments, pending }: { segments: TranscriptSegmentOut[]; pending: number }) {
+  const t = useT();
+  const box = useRef<HTMLDivElement>(null);
+  const stick = useRef(true);
+  useEffect(() => {
+    const el = box.current;
+    if (el && stick.current) el.scrollTop = el.scrollHeight;
+  }, [segments.length]);
+  return (
+    <section aria-label={t("실시간 전사")} className="mb-2 rounded-lg border border-line bg-paper">
+      <div className="flex items-center gap-1.5 px-2 pt-1.5 text-micro font-semibold text-state-weak">
+        <span className="size-1.5 animate-pulse rounded-full bg-state-weak" aria-hidden /> {t("실시간 전사")}
+        {pending > 0 && <span className="ml-auto font-normal text-ink-faint">{t("전사 중…")}</span>}
+      </div>
+      <div ref={box} aria-live="polite" className="max-h-80 overflow-y-auto px-2 pb-2"
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+        }}>
+        {segments.length === 0 ? (
+          <p className="mt-1.5 text-meta text-ink-faint">{t("첫 전사는 15초쯤 뒤에 나와요.")}</p>
+        ) : segments.map((s) => (
+          <p key={s.id} className="mt-1.5 text-meta leading-relaxed text-ink">
+            <span className="mr-1.5 text-micro text-ink-faint tabular-nums">{formatClock(s.t_start_ms)}</span>
+            {s.text}
+          </p>
+        ))}
+      </div>
+    </section>
   );
 }
 
@@ -656,8 +745,8 @@ function RecordingView({ rec, onOpenPage, canReplay, onReplay, focus }: {
               <span className="w-12 flex-none pt-0.5 text-meta text-ink-faint tabular-nums">{formatClock(s.t_start_ms)}</span>
               <p className="m-0 flex-1 text-body text-ink">
                 {s.text}
-                {s.page && rec.source_id && (
-                  <button type="button" onClick={() => onOpenPage(rec.source_id!, s.page!)}
+                {s.page && (s.source_id ?? rec.source_id) && (
+                  <button type="button" onClick={() => onOpenPage((s.source_id ?? rec.source_id)!, s.page!)}
                     className="ml-2 rounded-sm bg-sunken px-1.5 py-0.5 align-middle text-micro text-ink-muted hover:text-ink">p.{s.page}</button>
                 )}
               </p>

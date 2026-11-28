@@ -19,7 +19,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.agents import assistant as assistant_agent
-from app.agents import run_log
+from app.agents import run_log, usage
 from app.api.deps import consented_user, current_user
 from app.db import get_db
 from app.models import Collection, User
@@ -51,11 +51,24 @@ def _check_session(db: Session, user: User, session_id: UUID | None) -> None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "session not found")
 
 
+def _question_budget(db: Session, user: User) -> dict:
+    """질문 전 사용량 한도: 창·주 한도에 닿았으면 429 usage_limit, 판단 모델 질문을 다 썼으면 가벼운 모델로."""
+    try:
+        usage.ensure_budget(db, user.id)
+    except usage.UsageLimitError as exc:
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS,
+                            {"code": "usage_limit", "resets_at": exc.resets_at.isoformat() if exc.resets_at else None}) from None
+    light, resets = usage.question_model(db, user.id)
+    return {"light": light, "light_resets_at": resets}
+
+
 @router.post("", response_model=AssistantResponse)
 def ask(req: AssistantRequest, db: Session = Depends(get_db), user: User = Depends(consented_user)) -> AssistantResponse:
     _check_session(db, user, req.session_id)
     _check_collection(db, user, req.collection_id)
-    return assistant_agent.run(req.question, user.id, db=db, session=req.session_id, collection_id=req.collection_id, lobby=req.lobby)
+    budget = _question_budget(db, user)
+    return assistant_agent.run(req.question, user.id, db=db, session=req.session_id, collection_id=req.collection_id,
+                               lobby=req.lobby, **budget)
 
 
 def _sse(kind: str, data: dict) -> str:
@@ -67,6 +80,7 @@ async def ask_stream(req: AssistantRequest, db: Session = Depends(get_db),
                      user: User = Depends(consented_user)) -> StreamingResponse:
     _check_session(db, user, req.session_id)
     _check_collection(db, user, req.collection_id)
+    budget = _question_budget(db, user)
     user_id = user.id          # 의존성 세션이 닫혀도 쓰도록 미리 꺼낸다 — 실행은 작업 스레드가 자기 세션으로 한다
     run_id = uuid.uuid4()
     loop = asyncio.get_running_loop()
@@ -81,7 +95,7 @@ async def ask_stream(req: AssistantRequest, db: Session = Depends(get_db),
     def work() -> None:
         try:
             resp = assistant_agent.run(req.question, user_id, control=control, run_id=run_id, session=req.session_id,
-                                       collection_id=req.collection_id, lobby=req.lobby)
+                                       collection_id=req.collection_id, lobby=req.lobby, **budget)
             emit("done", resp.model_dump(mode="json"))
         except Exception:
             log.exception("assistant stream run failed")

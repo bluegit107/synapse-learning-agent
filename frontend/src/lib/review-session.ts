@@ -42,11 +42,11 @@ export function clearSession() {
   }
 }
 
-/** 범위 퀴즈(개념·문서·단원·묶음)를 만들어 /review로 넘긴다. 카드가 없으면 false(호출한 화면이 알린다) */
-export async function openScopedQuiz(body: ScopedSessionIn, label: string, go: (href: string) => void): Promise<boolean> {
+/** 범위 퀴즈(개념·문서·단원·묶음)를 만들어 연다(노트북 안이면 노트북 탭, 밖이면 /review — useNotebookNav.startCards).
+ *  카드가 없으면 false(호출한 화면이 알린다) */
+export async function openScopedQuiz(body: ScopedSessionIn, label: string, start: (ids: string[], label: string) => void): Promise<boolean> {
   const s = await api.scopedSession(body);
   if (s.card_ids.length === 0) return false;
-  stashSession({ source: "scoped", label, card_ids: s.card_ids });
-  go("/review");
+  start(s.card_ids, label);
   return true;
 }

@@ -113,4 +113,4 @@ def test_estimate_includes_concept_map_cost(db, tmp_path):
     source = _make_source(db, tmp_path, LONG_DOC)
     prepare_document(source.id, db=db, force_continue=True)
     db.refresh(source)
-    assert source.estimate["breakdown"]["concepts"] > 0 and source.estimate["breakdown"]["decompose"] == 0
+    assert source.estimate["breakdown"]["concepts"] > 0 and "decompose" not in source.estimate["breakdown"]

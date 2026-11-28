@@ -1,7 +1,7 @@
 """노드 품질 규칙(N2~N5, 2026-10-07 도메인 검증) — 분야마다 진짜 개념은 남기고 조각·기호·일반어는 거른다."""
 import pytest
 
-from app.core.promotion import AtomInput, _acceptable_term, collect_candidates, find_abbreviations
+from app.core.candidates import AtomInput, _acceptable_term, collect_candidates, find_abbreviations
 
 
 @pytest.mark.parametrize("term", [

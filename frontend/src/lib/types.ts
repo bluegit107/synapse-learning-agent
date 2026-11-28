@@ -3,23 +3,35 @@
 
 export type CardType = "recall" | "cloze" | "mcq";
 //: 4종 → 7종 (IS_A 분류 / SEQUENCE 과정·순서 / USED_FOR 용도)
-export type DocProfile = "theory" | "engineering" | "quantitative" | "history" | "language";
+export type DocProfile = "concept" | "procedure" | "memorize" | "language"; // 공부 방식(11-28 v2)
 // CAUSES·LOCATED_IN: 학습 골격 관계 — 원인 → 결과, 장소
 export type Predicate = "REQUIRES" | "RELATED_TO" | "PART_OF" | "CONTRADICTS" | "IS_A" | "SEQUENCE" | "USED_FOR" | "CAUSES" | "LOCATED_IN";
 export type EntityType = "concept" | "person" | "event" | "organization";
 export type CohortKind = "weak" | "isolated" | "healthy";
+
+// 이용 권한(alembic 0030) — 계정은 누구나 만들지만 코드를 등록한 계정만 기능을 쓴다. required=false면 게이트가 꺼진 환경(개발)
+export interface AccessOut {
+  required: boolean;
+  active: boolean;
+  plan: string | null;
+  expires_at: string | null;
+}
 
 export interface UserOut {
   id: string;
   email: string;
   display_name: string | null;
   locale?: "ko" | "en"; // 화면 언어 — 프로필에서 바꾼다
+  access?: AccessOut;
+  requested_plan?: "beta" | "plus" | "pro" | null; // 고른 요금제(결제 전 관심 표시)
+  is_admin?: boolean; // 관리 화면 링크(ADMIN_EMAILS, -8)
 }
 
 export interface AuthProvidersOut {
   google: boolean;
   password: boolean; // 개발 환경에서만 true
   registration?: boolean; // false = 공개 시연 — 회원가입 링크를 숨긴다
+  access_codes?: boolean; // true = 가입 뒤 이용 코드를 등록해야 기능을 쓴다
 }
 
 export interface ConsentOut {
@@ -52,10 +64,16 @@ export interface SourceProgressOut {
   chunks_total: number;
   chunks_done: number;
   concepts: number;
-  relation_batches_total: number;
-  relation_batches_done: number;
+  map_done?: boolean; // 개념 지도를 반영했다 — 그 뒤로 카드 수가 정해진다
   cards_total: number;
   cards_done: number;
+  sections_total?: number; // 개념 지도 절 수 — 절이 끝날 때마다 sections_done·concepts_found·recent_concepts가 는다
+  sections_done?: number;
+  concepts_found?: number;
+  recent_concepts?: string[];
+  enrich?: "running" | "done" | "stopped" | null; // 'ready' 뒤 카드·설명 채우기(DECISIONS 0054)
+  explain_total?: number;
+  explain_done?: number;
   spent_usd?: number; // 처리 중 실제 누적 비용(런타임 상한용) — 추정치가 아니다
   pages_total?: number; // 쪽 비전 전사 대상 쪽 수(그림·수식·깨진 쪽)
   pages_done?: number;
@@ -75,15 +93,12 @@ export interface DocumentBrief {
 
 // 과금 전 비용 추정(core/cost.CostPlan) — 추정치이지 청구 금액이 아니다
 export interface CostEstimate {
-  threshold: number;
   chunks: number;
   atoms: number;
-  promoted: number;
-  card_atoms: number;
-  relation_batches: number;
+  concepts: number; // 개념 지도 개념 수 어림
+  cards: number; // 카드 수 어림(개념 × 1.6) — 카드는 'ready' 뒤에 만든다
   usd: number;
   breakdown: Record<string, number>;
-  raised_from: number | null;
   fits_cap: boolean;
   cap_usd: number | null;
   vision_pages?: number; // 이미지로 다시 읽을 쪽 수(쪽 진단)
@@ -101,7 +116,6 @@ export interface SourceDocumentOut {
   estimate: CostEstimate | null;
   warning: string | null; // scanned_suspect | over_cap | over_cap_confirmed | cost_cap_reached | cost_cap_confirmed
   section_count: number;
-  promotion_threshold: number | null;
   file_type?: string | null; // pdf면 PDF 뷰어, 그 외 텍스트 뷰어
   page_count?: number | null;
   profile?: DocProfile | null; // 자료 유형
@@ -139,16 +153,6 @@ export interface DocumentStructureOut {
   sections: SectionNodeOut[];
 }
 
-export interface ConceptCandidateOut {
-  norm_key: string;
-  display: string;
-  doc_freq: number;
-  in_heading: boolean;
-  promoted: boolean;
-  promoted_reason: string | null;
-  pinned: boolean;
-}
-
 export interface RelationReviewOut {
   id: string;
   subject_id: string;
@@ -160,39 +164,12 @@ export interface RelationReviewOut {
   evidence_atomic_id: string | null;
 }
 
-export interface AtomicSummaryOut {
+// 원자문서의 원문 위치(DECISIONS 0054 — 원자문서는 화면에 보이지 않는 내부 색인). 옛 주소 /open?atom=을 노트북 원문 쪽으로 옮길 때만
+export interface AtomicLocationOut {
   id: string;
   title: string;
-  body_md: string;
-  order_in_source: number;
-  tags: string[];
-  page?: number | null;
-}
-
-export interface AtomicEntityOut {
-  id: string;
-  name: string;
-  entity_type: EntityType;
-}
-
-export interface AtomicCardOut {
-  id: string;
-  card_type: CardType;
-  question: string;
-  due: string;
-  state: string;
-}
-
-export interface AtomicDetailOut {
-  id: string;
-  title: string;
-  body_md: string;
-  tags: string[];
-  entities: AtomicEntityOut[];
-  cards: AtomicCardOut[];
-  source_id: string | null;
+  source_id: string;
   source_filename: string | null;
-  section_path: string[];
   page?: number | null; // 원문 쪽(1-기준)
   anchor_text?: string | null;
 }
@@ -214,14 +191,6 @@ export interface QASourceOut {
   page_end?: number | null; // 뷰어가 page에서 못 찾으면 여기까지 찾는다(학습 도우미 답)
 }
 
-export interface QAResponse {
-  answer: string;
-  citations: string[];
-  rejected_count: number;
-  grounded: boolean;
-  claims?: QAClaimOut[]; //: 문장별 인용 번호
-  sources?: QASourceOut[];
-}
 
 // 학습 도우미 에이전트 — 도구로 근거를 모으고, 인용 검증을 지난 문장만 답한다
 export interface AssistantClaimOut {
@@ -262,6 +231,9 @@ export interface AssistantResponse {
   web_sources?: WebSourceOut[];
   // 로비가 개념 질문을 노트북으로 넘김 — '그 노트북에서 묻기' 버튼
   notebook_suggestion?: { collection_id: string; name: string; question: string } | null;
+  // 이번 5시간 창의 상위 모델 질문을 다 써서 빠른 모델로 답했다 — 답 위에 한 줄
+  light_model?: boolean;
+  light_resets_at?: string | null;
 }
 
 // 자료 밖 보충 문장 — general(일반 설명, 근거로 세지 않음) | web(W번호 발췌와 대조해 통과)
@@ -384,8 +356,11 @@ export interface CardDue {
   due: string;
   retrievability: number | null;
   intervals: Record<string, number>; // 평가(1~4)별 다음 간격(초) — 버튼에 표시
-  context: string | null;
-  atomic_id: string | null;
+  context: string | null; // 카드가 묻는 개념 이름(DECISIONS 0054) — 개념이 없는 카드(언어 표현)는 근거 원자문서 제목
+  // 근거 보기 — 노트북(collection_id)의 원본 문서(source_id) 그 쪽(page, 1-기준)
+  source_id: string | null;
+  page: number | null;
+  collection_id: string | null;
   //: 표시용 기계번역(미검증). 있으면 UI는 반드시 "기계번역, 미검증"을 함께 보여준다
   display_translation: {
     lang: string;
@@ -393,6 +368,7 @@ export interface CardDue {
     answer: string;
     distractors: string[] | null;
   } | null;
+  feedback?: "up" | "down" | null; // 이 카드에 남긴 👍/👎
 }
 
 export interface CohortOut {
@@ -450,7 +426,15 @@ export interface DocumentReviewStatsOut extends CardBucketsOut {
   collection_id: string | null;
   reviews: number;
   correct: number;
+  // 카드 품질 측정값 — 처음 푼 판단의 정답 수 · 👍/👎 · 👎 이유별 수
+  first_tries: number;
+  first_correct: number;
+  thumbs_up: number;
+  thumbs_down: number;
+  down_reasons: Partial<Record<FeedbackReason, number>>;
 }
+
+export type FeedbackReason = "too_easy" | "too_hard" | "ambiguous" | "off_material";
 
 // 복습 허브의 측정값 — 실제 복습 기록과 FSRS 예정일만(예측 점수·확률 없음)
 export interface ReviewHubStatsOut {
@@ -503,7 +487,6 @@ export interface GraphNode {
   // 품질 신호(2026-10-07) — 측정값만, 판정은 디버그 패널의 임계값
   mention_count?: number;
   doc_count?: number;
-  promoted_reason?: "frequency" | "heading" | "user" | null;
   code_like?: boolean;
 }
 
@@ -818,7 +801,9 @@ export interface TranscriptSegmentOut {
   t_start_ms: number;
   t_end_ms: number;
   text: string;
-  page: number | null;
+  page: number | null;              // 이 조각이 가리키는 쪽(1-기준)
+  source_id?: string | null;        // 그 쪽의 자료(0031 — 이전 조각은 녹음의 자료)
+  page_by?: "speech" | "view" | null; // speech = 말 내용으로 찾은 쪽 · view = 학생이 보던 쪽
 }
 
 export interface RecordingOut {
@@ -851,6 +836,15 @@ export interface CourseItemOut {
   page: number | null;
   said_on: string | null;
   updates: number;
+  mentions: CourseMentionOut[];   // 언급된 때마다(오래된 것부터, 마지막 = 지금 내용의 근거)
+}
+
+export interface CourseMentionOut {
+  recording_id: string | null;   // 2026-11-17 전에 고쳐진 항목의 옛 언급은 없다
+  t_ms: number | null;
+  page: number | null;
+  said_on: string | null;
+  quote: string;
 }
 
 // 필기 획 — 좌표는 쪽 크기 기준 0~1, 세 번째 값은 펜 압력
@@ -872,6 +866,7 @@ export interface PageNoteOut {
   recording_id: string | null;
   t_ms: number | null;
   quote?: string | null; // 도우미 메모가 근거로 삼은 녹음 말 — 슬라이드 줄 맞추기용
+  anchor?: string | null; // 도우미 메모가 가리킨 슬라이드 줄(서버가 슬라이드에 있는 것만 넘긴다) — quote보다 먼저
 }
 
 // 스튜디오 퀴즈(alembic 0025) — 누르면 만든다, FSRS 카드와 따로
@@ -910,6 +905,8 @@ export interface UsageLimitsOut {
   blocked: boolean;
   unit_pct: Record<string, number>;
   window_usd: number; // 5시간 창 한도 — 문서 처리 확인 창이 '이 자료 ≈ n%'를 센다
+  judge_questions_used: number; // 이번 5시간 창에서 상위 모델로 답한 질문 수
+  judge_questions_cap: number; // 0 = 상한 없음
 }
 
 // 사용량 요약(GET /usage, 0.6) — 설정 › 사용량
@@ -922,4 +919,98 @@ export interface UsageOut {
   by_purpose: { key: string; calls: number; cost_usd: number; prompt_tokens: number; completion_tokens: number }[];
   by_day: { day: string; calls: number; cost_usd: number }[];
   by_source: { source_id: string; filename: string | null; calls: number; cost_usd: number }[];
+}
+
+// --- 모의고사(alembic 0035, P0-3) — 족보·출제 경향 메모(선택)로 분석한 스타일대로 만든 시험지 ---
+export type MockKind = "mcq" | "short" | "essay";
+export interface MockExamStyle {
+  mcq: number;
+  short: number;
+  essay: number;
+  difficulty: "easy" | "medium" | "hard";
+  tips: string[];
+  emphasis: string[];
+}
+export interface MockExamItemOut {
+  id: string;
+  kind: MockKind;
+  question: string;
+  choices: string[];
+  answer_index: number | null;
+  answer: string;
+  accept: string[];
+  rubric: string[];
+  explanation: string;
+  source_id: string | null;
+  page: number | null;
+  entity_ids: string[];
+}
+export interface MockExamOut {
+  id: string;
+  collection_id: string | null;
+  title: string;
+  style: MockExamStyle;
+  hint: string | null;
+  from_past: boolean;
+  time_limit_min: number | null;
+  created_at: string;
+  n: number;
+  attempts: number;
+  last_score: number | null;
+  items?: MockExamItemOut[];
+}
+export interface MockAttemptOut {
+  score: number;
+  total: number;
+  results: { item_id: string; score: number; auto: boolean }[];
+}
+
+// --- 수업 시간표(alembic 0036) — weekday 0 = 월요일, 시각 "HH:MM" ---
+export interface ClassSlot {
+  id: string;
+  collection_id: string;
+  weekday: number;
+  start: string;
+  end: string;
+}
+
+// --- 스튜디오 결과물(alembic 0037, -7) — 줄은 인용 검증 통과분, 오디오 연결 말만 근거 없음 ---
+export type StudioDocKind = "guide" | "briefing" | "infographic" | "audio" | "video";
+export interface StudioLineOut {
+  text: string;
+  label: string | null;
+  speaker: string | null;
+  source_id: string | null;
+  page: number | null;
+}
+export interface StudioDocOut {
+  id: string;
+  collection_id: string;
+  kind: StudioDocKind;
+  title: string;
+  created_at: string;
+  dropped: number;
+  sections?: { heading: string; lines: StudioLineOut[] }[] | null;
+}
+
+// --- 관리 화면(-8, 읽기 전용) — 이메일은 가려서 온다 ---
+export interface AdminCostRow { key: string; usd: number; calls: number }
+export interface AdminOverviewOut {
+  generated_at: string;
+  environment: string;
+  llm_provider: string;
+  models: Record<string, string>;
+  users: { total: number; new_7d: number; active_7d: number; with_access: number };
+  codes: { issued: number; used: number; revoked: number };
+  cost_today: number;
+  cost_7d: number;
+  cost_30d: number;
+  daily_cap: number;
+  by_agent_today: AdminCostRow[];
+  days: { day: string; usd: number }[];
+  top_users_7d: AdminCostRow[];
+  llm_failed_24h: number;
+  runs_failed_24h: number;
+  docs_failed_7d: number;
+  recent_failures: { at: string; agent: string; purpose: string; error: string }[];
 }

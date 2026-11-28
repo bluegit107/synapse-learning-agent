@@ -13,7 +13,7 @@ export default function DocumentPage() {
   return (
     <RequireAuth>
       <p>
-        <Link href="/library">{t("← 문서 목록")}</Link>
+        <Link href="/">{t("← 로비")}</Link>
       </p>
       <DocumentView sourceId={params.id} />
     </RequireAuth>

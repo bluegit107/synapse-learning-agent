@@ -18,8 +18,6 @@ import { LimitNotice, useUsageLimits } from "@/components/app/usage-bar";
 import type {
   DocProfile,
   DocumentBrief,
-  AtomicSummaryOut,
-  ConceptCandidateOut,
   DocumentStructureOut,
   SectionNodeOut,
   SourceDocumentOut,
@@ -55,8 +53,6 @@ function StageSteps({ doc }: { doc: SourceDocumentOut }) {
 
 function ConfirmPanel({ doc, onChanged }: { doc: SourceDocumentOut; onChanged: () => void }) {
   const est = doc.estimate;
-  const [threshold, setThreshold] = useState<number>(doc.promotion_threshold ?? est?.threshold ?? 5);
-  const [pins, setPins] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const consented = useConsented();
@@ -72,8 +68,7 @@ function ConfirmPanel({ doc, onChanged }: { doc: SourceDocumentOut; onChanged: (
     setError(null);
     try {
       if (kind === "confirm") {
-        const pinned = pins.split(",").map((x) => x.trim()).filter(Boolean);
-        await api.confirmDocument(doc.id, { promotion_threshold: threshold, pinned_concepts: pinned });
+        await api.confirmDocument(doc.id);
       } else {
         await api.cancelDocument(doc.id);
       }
@@ -97,7 +92,7 @@ function ConfirmPanel({ doc, onChanged }: { doc: SourceDocumentOut; onChanged: (
       )}
       {doc.warning === "over_cap" && (
         <p className="warning-text">
-          {t("⚠ 추정 비용이 문서당 상한(${cap})을 넘습니다. 핵심 개념 기준을 올려도 맞추지 못했습니다 — 계속하면 상한을 넘을 수 있습니다.", {
+          {t("⚠ 추정 비용이 문서당 상한(${cap})을 넘습니다 — 계속하면 상한을 넘을 수 있습니다.", {
             cap: est?.cap_usd ?? "?",
           })}
         </p>
@@ -112,11 +107,11 @@ function ConfirmPanel({ doc, onChanged }: { doc: SourceDocumentOut; onChanged: (
       )}
       {est && doc.warning !== "cost_cap_reached" && (
         <p className="hint">
-          {t("목차 {sections}개 · 예상 원자문서 약 {atoms}개 · 예상 핵심 개념 약 {promoted}개 · 카드 약 {cards}장", {
+          {t("목차 {sections}개 · 예상 원자문서 약 {atoms}개 · 예상 개념 약 {concepts}개 · 카드 약 {cards}장", {
             sections: doc.section_count,
             atoms: est.atoms,
-            promoted: est.promoted,
-            cards: est.card_atoms,
+            concepts: est.concepts ?? 0,
+            cards: est.cards,
           })}
           {!!est.vision_pages && ` · ${t("그림·수식이 많은 {n}쪽은 이미지로 읽음", { n: est.vision_pages })}`}
           <br />
@@ -131,28 +126,11 @@ function ConfirmPanel({ doc, onChanged }: { doc: SourceDocumentOut; onChanged: (
               {" "}{t("— 과거 처리 기록 기반 추정치이며 청구 금액이 아닙니다.")}
             </>
           )}
-          {est.raised_from != null &&
-            ` ${t("상한에 맞추려고 핵심 개념 기준을 {from} → {to}로 올렸습니다.", { from: est.raised_from, to: est.threshold })}`}
         </p>
       )}
-      <label className="hint">
-        {t("핵심 개념 기준 — 이 수 이상의 원자문서에 나오는 개념만 그래프 노드가 됩니다(제목·목차에 나오는 개념은 항상 포함)")}
-        <input
-          type="number"
-          min={1}
-          max={100}
-          value={threshold}
-          onChange={(e) => setThreshold(Number(e.target.value) || 1)}
-          style={{ width: 80, marginLeft: 8 }}
-        />
-      </label>
-      <label className="hint" style={{ display: "block", marginTop: 8 }}>
-        {t("꼭 포함할 개념(쉼표로 구분, 선택)")}
-        <input value={pins} onChange={(e) => setPins(e.target.value)} placeholder={t("예: 세포 호흡, ATP")} style={{ width: "100%" }} />
-      </label>
       {error && <p className="error-text">{error}</p>}
       <LimitNotice limits={limits} />
-      <ConsentNotice action={tk("핵심 개념 추출·카드 생성을 시작할")} />
+      <ConsentNotice action={tk("개념 지도·카드 생성을 시작할")} />
       <div className="btn-row">
         <button className="btn" disabled={busy || !consented || blocked} onClick={() => act("confirm")}>
           {t("계속")}
@@ -193,47 +171,6 @@ function SectionTree({ nodes, sourceId, onOpenSource }: {
   );
 }
 
-function Candidates({ sourceId }: { sourceId: string }) {
-  const [items, setItems] = useState<ConceptCandidateOut[] | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
-  const consented = useConsented();
-  const t = useT();
-  const load = useCallback(() => {
-    api.documentConcepts(sourceId, false, 30).then(setItems).catch(() => setItems([]));
-  }, [sourceId]);
-  useEffect(load, [load]);
-  if (!items || items.length === 0) return null;
-  return (
-    <details className="card">
-      <summary>{t("핵심으로 승격되지 않은 후보 {n}개 — 필요한 개념은 직접 지정할 수 있습니다", { n: items.length })}</summary>
-      <p className="hint">
-        {t("이 용어들은 원자문서 본문에 남아 질문하기(검색)에는 그대로 쓰이지만, 그래프 노드·카드·병합 제안은 만들지 않습니다.")}
-      </p>
-      <div>
-        {items.map((c) => (
-          <button
-            key={c.norm_key}
-            className="tag"
-            disabled={busy !== null || !consented}
-            title={t("원자문서 {n}개에 등장", { n: c.doc_freq }) + (c.in_heading ? ` · ${t("제목에 등장")}` : "")}
-            onClick={async () => {
-              setBusy(c.norm_key);
-              try {
-                await api.promoteConcept(c.norm_key);
-                load();
-              } finally {
-                setBusy(null);
-              }
-            }}
-          >
-            + {c.display} ({c.doc_freq})
-          </button>
-        ))}
-      </div>
-    </details>
-  );
-}
-
 // 개념 검수(HITL) — 뽑힌 골격 개념을 고친다. 골격 없이 처리된 자료는 칸을 두지 않는다
 function ReviewSection({ sourceId, skeleton, onSkeleton, onOpenSource }: {
   sourceId: string; skeleton: boolean; onSkeleton: (v: boolean) => void; onOpenSource: (page: number) => void;
@@ -252,41 +189,12 @@ function ReviewSection({ sourceId, skeleton, onSkeleton, onOpenSource }: {
   );
 }
 
-function AtomicList({ atomics }: { atomics: AtomicSummaryOut[] }) {
-  return (
-    <div>
-      {atomics.map((a) => (
-        <Link
-          key={a.id}
-          href={`/atomics/${a.id}`}
-          className="card"
-          style={{ display: "block", textDecoration: "none", color: "inherit" }}
-        >
-          <p className="card-title">{a.title}</p>
-          <p className="hint">
-            {a.body_md.slice(0, 140)}
-            {a.body_md.length > 140 ? "..." : ""}
-          </p>
-          <div>
-            {a.tags.map((tag) => (
-              <span key={tag} className="tag">
-                {tag}
-              </span>
-            ))}
-          </div>
-        </Link>
-      ))}
-    </div>
-  );
-}
-
 export function DocumentView({ sourceId, onOpenSource, onOpenMap, onDeleted }: DocumentViewProps) {
   const router = useRouter();
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [skeleton, setSkeleton] = useState(false);   // 학습 골격으로 처리한 자료만 검수(옛 학습 지도의 '검수' 보기를 여기로, 2026-11-01)
   const [doc, setDoc] = useState<SourceDocumentOut | null>(null);
   const [structure, setStructure] = useState<DocumentStructureOut | null>(null);
-  const [atomics, setAtomics] = useState<AtomicSummaryOut[]>([]);
   const [error, setError] = useState<string | null>(null);
   const t = useT();
 
@@ -296,9 +204,7 @@ export function DocumentView({ sourceId, onOpenSource, onOpenMap, onDeleted }: D
       const d = docs.find((x) => x.id === sourceId) ?? null;
       setDoc(d);
       if (!d) return;
-      const [s, a] = await Promise.all([api.documentStructure(sourceId), api.listAtomics(sourceId)]);
-      setStructure(s);
-      setAtomics(a);
+      setStructure(await api.documentStructure(sourceId));
     } catch (err) {
       setError(err instanceof ApiError ? err.message : t("불러오지 못했습니다."));
     }
@@ -320,7 +226,7 @@ export function DocumentView({ sourceId, onOpenSource, onOpenMap, onDeleted }: D
     <>
       <h1>{doc.filename}</h1>
       <p className="hint">
-        {statusText(doc, t)} · {t("원자문서 {n}개", { n: doc.atomic_count })}
+        {statusText(doc, t)}
         {doc.progress.concepts > 0 && ` · ${t("핵심 개념 {n}개", { n: doc.progress.concepts })}`}
       </p>
       {doc.profile && (
@@ -364,29 +270,20 @@ export function DocumentView({ sourceId, onOpenSource, onOpenMap, onDeleted }: D
         </p>
       )}
       {structure && structure.sections.length > 0 && (
-        <details className="card" open={atomics.length === 0}>
+        <details className="card">
           <summary>{t("목차(원문 구조) — {n}개", { n: doc.section_count })}</summary>
           <SectionTree nodes={structure.sections} sourceId={sourceId} onOpenSource={onOpenSource} />
         </details>
       )}
-      {doc.status === "ready" && <Candidates sourceId={sourceId} />}
       {doc.status === "ready" && <ReviewSection sourceId={sourceId} skeleton={skeleton} onSkeleton={setSkeleton}
         onOpenSource={(page) => onOpenSource ? onOpenSource(sourceId, page) : router.push(readerHref(sourceId, page))} />}
-      <h2>
-        {t("원자 문서")} {atomics.length > 0 && `(${atomics.length})`}
-      </h2>
-      {atomics.length === 0 ? (
-        <p className="hint">{t("아직 원자 문서가 없습니다. 처리가 시작되면 청크가 끝나는 대로 여기에 나타납니다.")}</p>
-      ) : (
-        <AtomicList atomics={atomics} />
-      )}
       <p className="doc-danger">
         {confirmDelete ? (
           <>
             <button type="button" className="btn btn-danger" onClick={async () => {
               await api.deleteDocument(doc.id);
               if (onDeleted) onDeleted();
-              else router.push("/library");
+              else router.push("/");
             }}>{t("지우기 확인")}</button>
             <button type="button" className="btn btn-ghost" onClick={() => setConfirmDelete(false)}>{t("취소")}</button>
             <span className="hint"> {t("원자문서·개념·카드·필기가 함께 지워집니다")}</span>
@@ -403,10 +300,9 @@ export function DocumentView({ sourceId, onOpenSource, onOpenMap, onDeleted }: D
 const COST_PARTS: [string, string][] = [
   ["vision", tk("쪽 이미지 읽기")],
   ["profile", tk("문서 프로필")],
-  ["decompose", tk("분해")],
   ["concepts", tk("개념 지도")],
-  ["relate", tk("관계")],
   ["cards", tk("카드")],
+  ["explain", tk("쉬운 설명")],
   ["embed", tk("임베딩")],
 ];
 

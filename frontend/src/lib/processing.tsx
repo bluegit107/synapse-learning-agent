@@ -4,7 +4,7 @@ import Link from "next/link";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useT } from "@/i18n";
 import { api } from "./api";
-import { useAuth } from "./auth-context";
+import { needsAccess, useAuth } from "./auth-context";
 import { mapHref } from "./reader-link";
 import type { SourceDocumentOut } from "./types";
 
@@ -78,7 +78,8 @@ export function ProcessingProvider({ children }: { children: ReactNode }) {
   }, [check]);
 
   useEffect(() => {
-    if (!user) {
+    // 이용 코드가 없는 계정은 문서 목록을 부를 수 없다(403) — 로그인 전과 같이 조용히 둔다
+    if (!user || needsAccess(user)) {
       last.current = null;
       setProcessing(0);
       return;

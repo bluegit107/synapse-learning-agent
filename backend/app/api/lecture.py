@@ -75,14 +75,16 @@ def get_recording(recording_id: UUID, db: Session = Depends(get_db), user: User 
 
 
 @recordings_router.post("/{recording_id}/chunks", response_model=SegmentOut | None)
-async def add_chunk(recording_id: UUID, file: UploadFile, t_start_ms: int = Form(...), t_end_ms: int = Form(...),
-                    page: int | None = Form(None), db: Session = Depends(get_db), user: User = Depends(consented_user)) -> SegmentOut | None:
-    audio = await file.read(MAX_CHUNK_BYTES + 1)
+def add_chunk(recording_id: UUID, file: UploadFile, t_start_ms: int = Form(...), t_end_ms: int = Form(...),
+              page: int | None = Form(None), source_id: UUID | None = Form(None),
+              db: Session = Depends(get_db), user: User = Depends(consented_user)) -> SegmentOut | None:
+    # 동기 def — 전사(httpx.post, 1초 안팎)가 스레드 풀에서 돈다. async def였을 때는 녹음 중 15초마다 서버 전체가 멈췄다.
+    audio = file.file.read(MAX_CHUNK_BYTES + 1)
     if len(audio) > MAX_CHUNK_BYTES:
         raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "chunk too large")
     try:
         return lecture.add_chunk(db, user.id, recording_id, audio, file.content_type or "audio/webm",
-                                 t_start_ms=t_start_ms, t_end_ms=t_end_ms, page=page)
+                                 t_start_ms=t_start_ms, t_end_ms=t_end_ms, page=page, source_id=source_id)
     except LookupError:
         raise _nf() from None
 

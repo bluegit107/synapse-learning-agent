@@ -15,7 +15,6 @@ export interface GraphTuning {
   minMentions: number; // 노드: 언급한 원자문서 수 하한
   minDocs: number; // 노드: 나온 문서 수 하한
   hideCodeLike: boolean; // 노드: 코드 식별자처럼 생긴 이름 숨김
-  reasons: { frequency: boolean; heading: boolean; user: boolean };
   maxNodes: number; // PageRank 상위 n개(0 = 제한 없음)
   hideIsolated: boolean; // 거른 뒤 간선이 하나도 없는 노드 숨김
 }
@@ -30,7 +29,6 @@ export const DEFAULT_TUNING: GraphTuning = {
   minMentions: 0,
   minDocs: 0,
   hideCodeLike: false,
-  reasons: { frequency: true, heading: true, user: true },
   maxNodes: 0,
   hideIsolated: false,
 };
@@ -56,8 +54,6 @@ export function applyTuning(data: GraphResponse, t: GraphTuning): { data: GraphR
     if ((n.mention_count ?? 0) < t.minMentions) return false;
     if ((n.doc_count ?? 0) < t.minDocs) return false;
     if (t.hideCodeLike && n.code_like) return false;
-    const r = n.promoted_reason;
-    if (r && !t.reasons[r]) return false;
     return true;
   });
   if (t.maxNodes > 0 && nodes.length > t.maxNodes) {

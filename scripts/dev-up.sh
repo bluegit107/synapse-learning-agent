@@ -13,13 +13,13 @@
 #     demo        예시 md 4개 + 데모 계정(--seed)          synapse_mock
 #     real        개인 사용 DB                             synapse
 #
-#   모델 경로(기본 onprem)
+# 모델 경로(기본 onprem)
 #     onprem  데스크탑 Ollama(로컬 모델) — 업로드 처리·카드·질문 전부 로컬, 과금 0. OpenRouter 키를 비운다
 #             모델 ONPREM_MODEL(기본 qwen3.5:9b) · 사고 ONPREM_REASONING(기본 none) · 임베딩 bge-m3 · 재랭커 끔
 #     mock    보기만(LLM 호출 0건). 새 문서를 올리면 가짜 처리 결과가 나온다
 #     cloud   OpenRouter(.env의 키) — ⚠ 업로드 처리·카드 생성·질문에 과금
 #
-#   PUBLIC=1  공개 시연 — API를 같은 주소의 /api로, 회원가입 닫힘(cloud는 거부)
+# PUBLIC=1  공개 시연 — API를 같은 주소의 /api로, 회원가입 닫힘
 #
 # Ctrl+C 한 번이면 백엔드·프론트가 같이 내려간다. DB 컨테이너는 남는다(내리려면: make down).
 set -euo pipefail
@@ -88,14 +88,14 @@ fi
 if [ "$ENGINE" = onprem ]; then
   # 온프레미스: 모든 LLM 역할·임베딩을 Windows 호스트의 Ollama로. 키를 비워 실수로도 OpenRouter 과금이 나지 않게 한다
   OLLAMA_V1="${OLLAMA_V1:-http://${OLLAMA_HOST_ADDR:-host.docker.internal}:11434/v1}"
-  export LLM_PROVIDER=openrouter OPENROUTER_API_KEY="" LOCAL_API_KEY=ollama     LLM_BASE_URL_BULK="$OLLAMA_V1" LLM_BASE_URL_JUDGE="$OLLAMA_V1"     LLM_MODEL_BULK="${ONPREM_MODEL:-qwen3.5:9b}" LLM_MODEL_JUDGE="${ONPREM_MODEL_PRIMARY:-${ONPREM_MODEL:-qwen3.5:9b}}"     LOCAL_REASONING_EFFORT="${ONPREM_REASONING-none}"     EMBEDDING_PROVIDER=local EMBEDDING_BASE_URL="$OLLAMA_V1" EMBEDDING_MODEL=bge-m3 RERANK_PROVIDER=none
+  export LLM_PROVIDER=openrouter OPENROUTER_API_KEY="" LOCAL_API_KEY=ollama     LLM_BASE_URL_BULK="$OLLAMA_V1" LLM_BASE_URL_JUDGE="$OLLAMA_V1"     LLM_MODEL_BULK="${ONPREM_MODEL:-qwen3.5:9b}" LLM_MODEL_JUDGE="${ONPREM_MODEL_PRIMARY:-${ONPREM_MODEL:-qwen3.5:9b}}"     LOCAL_REASONING_EFFORT="${ONPREM_REASONING-none}"     EMBEDDING_PROVIDER=local EMBEDDING_BASE_URL="$OLLAMA_V1" EMBEDDING_MODEL=bge-m3
   curl -sf -m3 "${OLLAMA_V1%/v1}/api/version" >/dev/null || echo "⚠  Ollama(${OLLAMA_V1%/v1})에 닿지 않습니다 — Windows에서 Ollama가 켜져 있는지 확인하세요(보기는 되지만 처리·질문이 실패합니다)"
   echo "▶ 로컬 모델 — $LLM_MODEL_BULK (사고 ${LOCAL_REASONING_EFFORT:-설정 안 함}) · 임베딩 bge-m3 · 과금 0"
   # 사고 모드가 없는 모델(gemma 등)은 ONPREM_REASONING= (빈 값)으로 — 그러면 reasoning_effort를 보내지 않는다
 elif [ "$ENGINE" = cloud ]; then
   # 미완료 문서를 기동하자마자 다시 처리하지 않는다(RESUME_JOBS_ON_STARTUP=0) — onprem으로 끊긴 묶음을 cloud로 띄우면 승인 없이
   # 과금이 시작됐다(코드 리뷰 2026-10-12). 이어서 처리하려면 그 문서를 다시 올리면 된다(끝난 청크는 건너뜀)
-  export LLM_PROVIDER=openrouter EMBEDDING_PROVIDER=openrouter EMBEDDING_MODEL=bge-m3     RERANK_PROVIDER=openrouter RERANK_MODEL=cohere/rerank-v3.5 RESUME_JOBS_ON_STARTUP=0 WEB_SEARCH_PROVIDER="${WEB_SEARCH_PROVIDER:-openrouter}" \
+  export LLM_PROVIDER=openrouter EMBEDDING_PROVIDER=openrouter EMBEDDING_MODEL=bge-m3 RESUME_JOBS_ON_STARTUP=0 WEB_SEARCH_PROVIDER="${WEB_SEARCH_PROVIDER:-openrouter}" \
     STT_PROVIDER="${STT_PROVIDER:-openrouter}"   # 녹음 전사도 같은 키(gpt-4o-mini-transcribe, 시간당 약 $0.005)
   echo "⚠  OpenRouter 모드 — 문서 처리·카드 생성·질문하기가 과금됩니다(.env의 키 사용). 미완료 문서는 자동으로 이어 처리하지 않습니다"
 else

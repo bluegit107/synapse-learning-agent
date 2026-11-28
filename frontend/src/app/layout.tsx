@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import { AuthProvider } from "@/lib/auth-context";
 import { I18nProvider } from "@/i18n";
@@ -11,6 +11,12 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "Synapse",
   description: "세컨드브레인 — 업로드한 지식을 태그·그래프·FSRS 복습으로 잇는다", // i18n-ignore
+  // 홈 화면 설치(app/manifest.ts) — iOS·iPadOS는 매니페스트 대신 이것을 본다
+  appleWebApp: { capable: true, title: "Synapse", statusBarStyle: "default" },
+};
+
+export const viewport: Viewport = {
+  themeColor: "#FAF9F6",
 };
 
 // 모든 화면이 공유하는 것(인증·화면 언어·처리 알림)만 둔다. 화면 틀(위 막대 + 본문)은 app/(legacy)/layout.tsx

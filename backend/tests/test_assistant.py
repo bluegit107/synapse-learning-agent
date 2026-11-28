@@ -9,7 +9,6 @@ import uuid
 import pytest
 
 from app.agents import assistant
-from app.agents.qa import NO_GROUNDING_MESSAGE
 from app.core.llm import MockLLMProvider, ToolCall
 from app.models import AtomicDocument, LLMCall, SourceDocument, ToolCallLog, User
 from app.schemas import AssistantComposeClaim, AssistantComposeOut
@@ -110,11 +109,11 @@ def test_max_steps_and_per_step_cap(db, seeded):
     llm = MockLLMProvider()
     four = [_search(cid=f"c{i}") for i in range(4)]
     llm.register_steps(*([four] * 10))
-    llm.register("AssistantComposeOut", _compose())
+    llm.register("AssistantComposeOut", AssistantComposeOut(outside="general", general=["일반 설명이다."]))
     out = assistant.run("q", user.id, db=db, llm=llm, embedder=emb)
     assert out.stop_reason == "max_steps" and out.steps == assistant.MAX_STEPS
     assert len(out.trace) == assistant.MAX_STEPS * assistant.MAX_CALLS_PER_STEP
-    assert not out.grounded and out.answer == NO_GROUNDING_MESSAGE      # claims가 비면 기권
+    assert not out.grounded and out.outside == "general"     # 근거가 없으면 기권 대신 일반 설명 블록
 
 
 def test_unknown_document_and_concept_are_tool_errors(db, seeded):
@@ -233,7 +232,6 @@ def test_dismiss_leaves_no_task(db, seeded):
     assert planning.list_suggestions(db, user.id) == []
 
 
-
 def test_due_date_comes_from_users_words_not_models_arithmetic(db, seeded):
     """벤치에서 9b가 '다음 주 금요일'을 엉뚱한 날짜로 계산 → 질문에 날짜 표현이 있으면 코드가 푼 값이 우선."""
     from app.agents import planning
@@ -272,7 +270,6 @@ def test_failing_tool_rolls_back_only_itself(db, seeded, monkeypatch):
     assert db.query(LLMCall).filter_by(user_id=user.id, purpose="assistant_step").count() >= 1
 
 
-
 def test_harness_nudges_once_when_task_request_ends_without_proposal(db, seeded):
     """종료 조건 검사: '할 일 만들어줘'인데 제안 없이 끝내려 하면 한 번 되묻는다. 아닌 질문은 그대로 끝난다."""
     from datetime import timedelta
@@ -294,7 +291,6 @@ def test_harness_nudges_once_when_task_request_ends_without_proposal(db, seeded)
     llm2.register("AssistantComposeOut", _compose())
     out2 = assistant.run("앞으로 일정 알려줘", user.id, db=db, llm=llm2, embedder=emb)
     assert [t.tool for t in out2.trace] == ["get_schedule"] and not out2.proposals
-
 
 
 def test_harness_fallback_proposes_when_agent_never_calls_the_tool(db, seeded):
@@ -375,3 +371,20 @@ def test_mixed_source_and_record_claim_checks_numbers_too(db, seeded):
                                                  (BODY + " 오늘 복습은 77장입니다.", ["S1", "T1"])))
     out = assistant.run("교착 상태 조건과 오늘 복습량", user.id, db=db, llm=llm, embedder=emb)
     assert [c.text.endswith("0장입니다.") for c in out.claims] == [True] and out.rejected_count == 1
+
+
+def test_record_only_step_skips_the_stop_step(db, seeded):
+    """기록 도구만 부른 걸음은 '그만 부르기' 걸음 없이 작성으로 — 자료 검색이 섞이면 모델에게 다시 묻는다."""
+    user, _atom, emb = seeded
+    llm = MockLLMProvider()
+    llm.register_steps([ToolCall("c1", "get_review_status", "{}")], [_search(cid="c2")])
+    llm.register("AssistantComposeOut", _compose(("오늘 복습할 카드는 0장입니다.", ["T1"])))
+    out = assistant.run("오늘 뭐 복습해?", user.id, db=db, llm=llm, embedder=emb)
+    assert [t.tool for t in out.trace] == ["get_review_status"] and out.stop_reason == "done" and out.steps == 1
+    assert out.llm_calls == 2   # 걸음 1 + 작성 1
+
+    llm2 = MockLLMProvider()
+    llm2.register_steps([_search(), ToolCall("c2", "get_review_status", "{}")], "끝")
+    llm2.register("AssistantComposeOut", _compose((BODY, ["S1"])))
+    out2 = assistant.run("교착 상태 조건과 오늘 복습량", user.id, db=db, llm=llm2, embedder=emb)
+    assert out2.llm_calls == 3   # 검색이 섞인 걸음 뒤에는 모델이 끝을 정한다

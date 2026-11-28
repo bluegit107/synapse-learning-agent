@@ -10,19 +10,17 @@ from pydantic import BaseModel
 from app.agents.assistant import TaskDraftOut
 from app.core.expressions import ExpressionsOut
 from app.schemas import (
-    AnswerOut,
     AssistantComposeOut,
-    AtomicDecomposeOut,
+    ConceptCardsGen,
     GeneratedCardDraft,
     LectureNoteOut,
     MergeVerdictOut,
-    RelationBatchOut,
     SkeletonEdgesOut,
     SkeletonOut,
 )
 
-LLM_OUTPUTS = [AnswerOut, AssistantComposeOut, AtomicDecomposeOut, ExpressionsOut, GeneratedCardDraft,
-               MergeVerdictOut, RelationBatchOut, SkeletonEdgesOut, SkeletonOut, TaskDraftOut, LectureNoteOut]
+LLM_OUTPUTS = [AssistantComposeOut, ConceptCardsGen, ExpressionsOut, GeneratedCardDraft,
+               MergeVerdictOut, SkeletonEdgesOut, SkeletonOut, TaskDraftOut, LectureNoteOut]
 
 
 def _models(model: type[BaseModel], seen: set) -> list[type[BaseModel]]:

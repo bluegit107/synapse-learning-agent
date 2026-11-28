@@ -258,7 +258,7 @@ def name_variants(name: str) -> set[str]:
 
 
 def _general_words() -> frozenset[str]:
-    from app.core.promotion import _GENERAL
+    from app.core.candidates import _GENERAL
     return _GENERAL
 
 
@@ -271,7 +271,7 @@ def suggest(candidates: list[CandidateIn], topics: list[dict], atom_topic: dict[
     """추가 후보 순위. 점수 = 원자문서 수 + 제목에 나옴 4 + 정의 문장 원자문서 2씩(최대 3개).
     빼는 것: 이미 있는 개념(뺀 개념 포함 — 사람이 일부러 뺐다)과 이름·약어·괄호·복수 변형이 같은 것, 일반어·문장 조각·기호·코드
     (승격 게이트와 같은 거름 규칙), 원자문서 하나에만 나온 말."""
-    from app.core.promotion import _acceptable_term  # 같은 거름 규칙을 쓴다(순환 import 방지로 함수 안에서)
+    from app.core.candidates import _acceptable_term  # 같은 거름 규칙을 쓴다(순환 import 방지로 함수 안에서)
 
     taken: set[str] = set()
     words_in_names: set[str] = set()     # 이미 있는 개념 이름 속 단어 — "CPU"는 "CPU Scheduling"의 일부라 따로 추천할 가치가 낮다

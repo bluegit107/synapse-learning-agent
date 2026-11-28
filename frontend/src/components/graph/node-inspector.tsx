@@ -1,7 +1,8 @@
 "use client";
 
 // 노드 상세 패널. 캔버스 위에 겹친다(overlay) — 그래프 레이아웃이 흔들리면 안 된다.
-// 위→아래 = 중요도 순: 제목·상태 → 주 액션 → 학습 상태 → 단위 문서 → 선행 → 후행 → 상하위 → 관련.
+// 위→아래 = 중요도 순: 제목·상태 → 주 액션 → 쉬운 설명 → 핵심 설명 → 학습 상태 → 원문 쪽 → 선행 → 후행 → 상하위 → 관련.
+// 원자문서(원문 조각)는 보이지 않는다 — 근거는 원문 쪽 링크로만(DECISIONS 0054).
 
 import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
@@ -9,7 +10,7 @@ import { Icon } from "@/components/icon";
 import { InfoTip } from "@/components/info-tip";
 import { tk, useI18n, useT } from "@/i18n";
 import { ApiError, api, isConsentRequired } from "@/lib/api";
-import { readerHref } from "@/lib/reader-link";
+import { atomHref, readerHref } from "@/lib/reader-link";
 import type { ConceptExplainOut, GraphNeighborOut, GraphNodeDetailOut, NodeState } from "@/lib/types";
 
 export const STATE_LABEL: Record<NodeState, string> = {
@@ -102,11 +103,14 @@ export function NodeDetail({
         {label}
       </button>
     ) : (
-      <Link className={cls} href={readerHref(a.source_id, a.page, a.id)} title={t("원문 {n}쪽 보기", { n: a.page })}>
+      <Link className={cls} href={readerHref(a.source_id, a.page)} title={t("원문 {n}쪽 보기", { n: a.page })}>
         {label}
       </Link>
     );
   const explained = detail?.atomics.find((a) => a.id === detail.explanation_atomic_id);
+  // 근거가 있는 원문 쪽 — 같은 쪽은 한 번, 자료·쪽 순서
+  const pages = [...new Map((detail?.atomics ?? []).filter((a) => a.page).map((a) => [`${a.source_id}-${a.page}`, a])).values()]
+    .sort((x, y) => (x.source_id === y.source_id ? (x.page ?? 0) - (y.page ?? 0) : x.source_id.localeCompare(y.source_id)));
   return (
     <>
       {loading && <p className="hint">{t("불러오는 중...")}</p>}
@@ -129,7 +133,7 @@ export function NodeDetail({
             </button>
             {detail.atomics[0] &&
               (sourceLink(explained ?? detail.atomics[0], <><Icon name="file" size={14} /> {t("원문")}</>, "btn-ghost") ?? (
-                <Link className="btn-ghost" href={`/atomics/${detail.atomics[0].id}`}>{t("원문")}</Link>
+                <Link className="btn-ghost" href={atomHref(detail.atomics[0].id)}>{t("원문")}</Link>
               ))}
             {onMakeTask && (
               <button type="button" className="btn-ghost" onClick={() => onMakeTask(detail.id, detail.name)} title={t("이 개념을 공부할 할 일로 — 할 일 카드에 학습 상태가 보입니다")}>
@@ -147,10 +151,9 @@ export function NodeDetail({
                 <Icon name="book" size={14} /> {t("핵심 설명")}
               </h4>
               <p>{boldMarks(detail.explanation)}</p>
-              {explained && (
+              {explained?.page && (
                 <p className="hint insp-cite">
-                  {t("출처")}: <Link href={`/atomics/${explained.id}`}>{explained.title}</Link>
-                  {sourceLink(explained, <>p.{explained.page}</>, "src-page")}
+                  {t("출처")}: {sourceLink(explained, <>p.{explained.page}</>, "src-page")}
                 </p>
               )}
             </section>
@@ -179,17 +182,12 @@ export function NodeDetail({
             </p>
           </section>
 
-          {detail.atomics.length > 0 && (
+          {pages.length > 0 && (
             <section className="insp-section">
-              <h4>{t("단위 문서")}</h4>
-              <ul className="insp-list">
-                {detail.atomics.map((a) => (
-                  <li key={a.id}>
-                    <Link href={`/atomics/${a.id}`}>{a.title}</Link>
-                    {sourceLink(a, <>p.{a.page}</>, "src-page")}
-                  </li>
-                ))}
-              </ul>
+              <h4>{t("원문 쪽")}</h4>
+              <p className="insp-pages">
+                {pages.map((a) => <span key={`${a.source_id}-${a.page}`}>{sourceLink(a, <>p.{a.page}</>, "src-page")}</span>)}
+              </p>
             </section>
           )}
 

@@ -9,12 +9,10 @@ from dataclasses import dataclass, field
 from app.agents._shared import (
     default_embedding_provider,
     default_llm_provider,
-    default_rerank_provider,
     observed_embedding_provider,
-    observed_rerank_provider,
 )
 from app.core.llm import LocalOllamaProvider, MockLLMProvider, OpenRouterClient
-from app.core.providers import NoOpReranker, OllamaEmbedding, OpenRouterEmbedding, OpenRouterReranker
+from app.core.providers import OllamaEmbedding, OpenRouterEmbedding
 from app.models import LLMCall
 
 
@@ -29,9 +27,6 @@ class FakeSettings:
     ollama_base_url: str = "http://localhost:11434"
     embedding_provider: str = "openrouter"
     embedding_model: str = "bge-m3"
-    rerank_provider: str = "openrouter"
-    rerank_model: str = "cohere/rerank-v3.5"
-    llamacpp_base_url: str = "http://localhost:8081"
     llm_base_url_judge: str = ""
     llm_base_url_bulk: str = ""
     llm_base_url_vision: str = ""
@@ -113,20 +108,6 @@ def test_embedding_falls_back_to_ollama_when_configured(monkeypatch):
     assert isinstance(provider, OllamaEmbedding)
 
 
-def test_default_rerank_is_openrouter(monkeypatch):
-    monkeypatch.setattr("app.agents._shared.get_settings", lambda: FakeSettings())
-    provider = default_rerank_provider()
-    assert isinstance(provider, OpenRouterReranker)
-    assert provider.model == "cohere/rerank-v3.5"
-
-
-def test_rerank_none_by_default_setting(monkeypatch):
-    monkeypatch.setattr(
-        "app.agents._shared.get_settings", lambda: FakeSettings(rerank_provider="none")
-    )
-    assert isinstance(default_rerank_provider(), NoOpReranker)
-
-
 # --- 관측성 래퍼: 임베딩·재랭킹 호출도 llm_calls에 남는다 ---
 
 
@@ -187,11 +168,3 @@ def test_observed_embedding_skips_empty_input():
     assert db.added == []
 
 
-def test_observed_rerank_logs_success():
-    db = FakeDB()
-    user_id = uuid.uuid4()
-    wrapped = observed_rerank_provider(db, user_id, "qa", NoOpReranker())
-    out = wrapped.rerank("q", ["a", "b"], top_n=2)
-    assert out == [(0, 1.0), (1, 0.5)]
-    assert len(db.added) == 1
-    assert db.added[0].purpose == "rerank" and db.added[0].ok is True

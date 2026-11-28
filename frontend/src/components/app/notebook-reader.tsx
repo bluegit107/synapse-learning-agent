@@ -10,16 +10,17 @@ import { InkLayer, type InkTool } from "@/components/app/ink-layer";
 import type { ReaderTarget } from "@/components/reader/pdf-reader";
 import { TextReader } from "@/components/reader/text-reader";
 import { useT } from "@/i18n";
-import { api } from "@/lib/api";
+import { api, ApiError, isConsentRequired } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { AUTO, pickLine, placeNote as placeAgentNote, shouldAutoNote, type TextLine } from "@/lib/lecture-assist";
 import { formatClock, useRecorder } from "@/lib/recorder";
-import type { PageNoteOut, SourceDocumentOut } from "@/lib/types";
+import type { PageNoteOut, SourceDocumentOut, TranscriptSegmentOut } from "@/lib/types";
 
 const PdfReader = dynamic(() => import("@/components/reader/pdf-reader").then((m) => m.PdfReader), { ssr: false });
 
 const COLORS = ["#282623", "#185FA5", "#C2372E"];
 const AUTO_KEY = "synapse.lecture.autoNotes";
+const NOTE_FALLBACK_Y = 0.32; // 줄을 못 찾은 도우미 메모 — 슬라이드 제목(맨 위)을 가리지 않게 쪽 위 1/3 아래 여백에서 시작
 
 // 그 쪽의 글자 층(pdf.js .textLayer)을 줄로 묶는다 — 높이는 쪽 기준 0~1
 function pageLines(page: number): TextLine[] {
@@ -53,6 +54,7 @@ export function NotebookReader({ doc, notebookId, initialPage, onPage }: {
   const [notes, setNotes] = useState<PageNoteOut[]>([]);
   const [editing, setEditing] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
+  const [agentError, setAgentError] = useState<string | null>(null);
   const page = useRef(initialPage ?? 1);
   const [auto, setAuto] = useState(false);
   const lastPenAt = useRef(0);
@@ -60,6 +62,7 @@ export function NotebookReader({ doc, notebookId, initialPage, onPage }: {
   const lastNoteAtByPage = useRef<Record<number, number>>({});
   const autoTimes = useRef<number[]>([]);
   const seenSeq = useRef(0);
+  const autoWas = useRef(false);
   const pendingCue = useRef<{ page: number; seq: number; timer: ReturnType<typeof setTimeout> } | null>(null);
   useEffect(() => {
     try {
@@ -75,8 +78,10 @@ export function NotebookReader({ doc, notebookId, initialPage, onPage }: {
     api.listPageNotes(doc.id).then(setNotes, () => setNotes([]));
   }, [doc.id]);
 
+  const [viewing, setViewing] = useState(initialPage ?? 1);   // 그리기용(page는 효과 안에서 읽는 ref)
   const handlePage = useCallback((p: number) => {
     page.current = p;
+    setViewing(p);
     onPage(p);
   }, [onPage]);
 
@@ -86,6 +91,7 @@ export function NotebookReader({ doc, notebookId, initialPage, onPage }: {
     setEditing(n.id);
     setTool("none");
   };
+  const notesRef = useRef<PageNoteOut[]>([]);
   const recordingHere = rec.status !== "idle" && rec.collectionId === notebookId && rec.recordingId;
   // 도우미 메모 받기 — 녹음 말(quote)과 가장 겹치는 슬라이드 줄 옆으로 옮겨 붙인다(못 찾으면 서버가 준 자리)
   const askAgent = useCallback(async (p: number, uptoSeq?: number, cueSeq?: number) => {
@@ -95,21 +101,34 @@ export function NotebookReader({ doc, notebookId, initialPage, onPage }: {
       const n = await api.suggestPageNote(rec.recordingId, doc.id, p, uptoSeq ?? null, cueSeq ?? null);
       if (!n) return;
       lastNoteAtByPage.current[p] = timelineNow.current();
+      // 자리: 메모가 가리킨 슬라이드 줄(anchor) → 녹음 말(quote)과 겹치는 줄 → 못 찾으면 쪽 가운데 여백.
+      // 어느 경우든 같은 쪽 메모와 겹치지 않게 비킨다(11-16 재생: 줄을 못 찾은 메모 3개가 표지 제목 위에 쌓였다)
       const lines = pageLines(p);
-      const i = pickLine(lines, n.quote ?? n.text);
-      let placed = n;
-      if (i >= 0) {
-        const others = notesRef.current.filter((x) => x.page === p && x.id !== n.id);
-        const at = placeAgentNote(lines[i].top, others);
-        placed = { ...n, ...at };
-        void api.updatePageNote(n.id, at);
-      }
+      let i = n.anchor ? pickLine(lines, n.anchor) : -1;
+      if (i < 0) i = pickLine(lines, n.quote ?? n.text);
+      const others = notesRef.current.filter((x) => x.page === p && x.id !== n.id);
+      const at = placeAgentNote(i >= 0 ? lines[i].top : null, others, NOTE_FALLBACK_Y);
+      const placed = { ...n, ...at };
+      if (at.x !== n.x || at.y !== n.y) void api.updatePageNote(n.id, at).catch(() => undefined);
+      notesRef.current = [...notesRef.current, placed];   // 재생 ×20에서 메모가 연달아 오면 다음 메모가 이 자리를 알아야 한다
       setNotes((ns) => [...ns, placed]);
+      setAgentError(null);
+    } catch (e) {
+      // 실패를 조용히 삼키지 않는다 — 자동 메모가 동의·한도 때문에 계속 403/429여도 화면엔 아무것도 없었다(11-16 재생)
+      setAgentError(isConsentRequired(e) ? t("AI 처리 동의가 필요합니다")
+        : e instanceof ApiError && e.status === 429 ? t("오늘 AI 사용 한도에 닿았어요") : t("메모를 받지 못했어요"));
     } finally {
       setAsking(false);
     }
-  }, [rec.recordingId, doc.id]);
-  const notesRef = useRef<PageNoteOut[]>([]);
+  }, [rec.recordingId, doc.id, t]);
+  // 녹음이 바뀌면 자동 메모 상태를 처음부터 — 앞 녹음의 seq가 남아 새 녹음 앞부분 조각을 건너뛰었다(11-16 검토)
+  useEffect(() => {
+    seenSeq.current = 0;
+    if (pendingCue.current) clearTimeout(pendingCue.current.timer);
+    pendingCue.current = null;
+    lastNoteAtByPage.current = {};
+    autoTimes.current = [];
+  }, [rec.recordingId]);
   useEffect(() => {
     notesRef.current = notes;
   }, [notes]);
@@ -122,43 +141,58 @@ export function NotebookReader({ doc, notebookId, initialPage, onPage }: {
   useEffect(() => {
     timelineNow.current = rec.replay && latest ? () => latest.t_end_ms : () => Date.now();
   }, [rec.replay, latest]);
+  // 이번에 새로 온 조각을 모두 본다 — ×20 재생은 한 번에 여러 조각이 오는데 마지막 것만 봐서 과제 공지(49:21)를 놓쳤다(11-16)
+  const segments = recordingHere ? rec.segments : null;
   useEffect(() => {
-    if (!auto || !latest || latest.seq <= seenSeq.current) return;
-    seenSeq.current = latest.seq;
-    const pend = pendingCue.current;
-    if (pend && latest.seq > pend.seq) {
-      clearTimeout(pend.timer);
-      pendingCue.current = null;
-      void askAgent(pend.page, latest.seq, pend.seq);
+    if (!auto || !segments) {
+      autoWas.current = false;
       return;
     }
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const decide = () => {
-      const p = latest.page ?? page.current;
-      const now = timelineNow.current();
+    if (!autoWas.current) { // 방금 켰다 — 이미 지나간 조각은 보지 않는다(켜자마자 앞부분 단서로 메모가 몰려 오지 않게)
+      autoWas.current = true;
+      seenSeq.current = Math.max(seenSeq.current, segments[segments.length - 1]?.seq ?? 0);
+      return;
+    }
+    const fresh = segments.filter((s) => s.seq > seenSeq.current);
+    if (!fresh.length) return;
+    seenSeq.current = fresh[fresh.length - 1].seq;
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    const clockOf = (s: TranscriptSegmentOut) => (rec.replay ? s.t_end_ms : Date.now());
+    const decide = (s: TranscriptSegmentOut) => {
+      if (s.source_id && s.source_id !== doc.id) return;   // 다른 자료 이야기 — 이 원문에는 메모를 달지 않는다
+      const p = s.page ?? page.current;   // 말로 찾은 쪽(0031)이 있으면 그 쪽에
+      const now = clockOf(s);
       const penAt = now - (Date.now() - lastPenAt.current);   // 펜은 실제로 쓴 지 몇 초인지 — 같은 시계로 옮긴다
-      const d = shouldAutoNote({ text: latest.text, page: p, now, lastPenAt: penAt,
+      const d = shouldAutoNote({ text: s.text, page: p, now, lastPenAt: penAt,
         lastNoteAtByPage: lastNoteAtByPage.current, recentNoteTimes: autoTimes.current });
       if (d === "note") {
         autoTimes.current = [...autoTimes.current, now].slice(-AUTO.perHour);
         lastNoteAtByPage.current[p] = now;   // 기다리는 동안 같은 쪽 단서가 또 걸리지 않게
-        const seq = latest.seq;
-        pendingCue.current = { page: p, seq, timer: setTimeout(() => {
+        pendingCue.current = { page: p, seq: s.seq, timer: setTimeout(() => {
           pendingCue.current = null;
-          void askAgent(p, seq, seq);
+          void askAgent(p, s.seq, s.seq);
         }, AUTO.cueWaitMs) };
-      } else if (d === "defer") timer = setTimeout(decide, AUTO.penQuietMs);
+      } else if (d === "defer") timers.push(setTimeout(() => decide(s), AUTO.penQuietMs));
     };
-    decide();
-    return () => {
-      if (timer) clearTimeout(timer);
-    };
-  }, [auto, latest, askAgent]);
+    for (const s of fresh) {
+      // 단서 뒤 조각이 왔다 — 기다리던 메모를 그 조각까지 듣고 부른다. 이 조각 자체의 단서도 이어서 본다(전에는 버려졌다)
+      const pend = pendingCue.current;
+      if (pend && s.seq > pend.seq) {
+        clearTimeout(pend.timer);
+        pendingCue.current = null;
+        void askAgent(pend.page, s.seq, pend.seq);
+      }
+      decide(s);
+    }
+    return () => timers.forEach(clearTimeout);
+  }, [auto, segments, askAgent, rec.replay, doc.id]);
   useEffect(() => () => {
     if (pendingCue.current) clearTimeout(pendingCue.current.timer);
   }, []);
 
   // 재생 중에는 학생이 슬라이드를 따라 넘기듯 그 조각의 쪽으로 간다 — 메모 자리 잡기에 그 쪽 글자 층이 필요하다
+  // 말로 찾은 쪽이 지금 보는 쪽과 다르면 알려 준다(옮기지는 않는다 — 학생이 일부러 다른 쪽을 볼 수 있다)
+  const spoken = latest && latest.page_by === "speech" && latest.source_id === doc.id && latest.page !== viewing ? latest.page : null;
   const replaying = !!rec.replay && recordingHere;
   const followPage = replaying ? latest?.page ?? null : null;
   useEffect(() => {
@@ -191,10 +225,17 @@ export function NotebookReader({ doc, notebookId, initialPage, onPage }: {
       </button>
       {recordingHere && (
         <>
+          {spoken && (
+            <button type="button" className="ink-tool on" onClick={() => setTarget((tg) => ({ page: spoken, nonce: (tg?.nonce ?? 0) + 1 }))}
+              title={t("지금 수업은 {n}쪽 이야기 같아요 — 눌러서 그 쪽으로", { n: spoken })}>
+              {t("교수님 p.{n}", { n: spoken })}
+            </button>
+          )}
           <button type="button" className="ink-agent" onClick={() => void askAgent(page.current, replaying ? latest?.seq : undefined)} disabled={asking}
             title={t("최근 녹음으로 이 쪽에 메모 받기")}>
             <Icon name="sparkle" size={14} /> {asking ? "…" : formatClock(rec.elapsedMs)}
           </button>
+          {agentError && <span className="text-micro text-state-weak" role="status">{agentError}</span>}
           <button type="button" className={cn("ink-tool", auto && "on")} aria-pressed={auto}
             title={t("자동 메모 — 강조하는 말이 들릴 때만, 필기 중에는 미룸")} aria-label={t("자동 메모")}
             onClick={() => setAuto((v) => {

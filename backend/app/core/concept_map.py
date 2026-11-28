@@ -122,9 +122,9 @@ class Known:
     section: str = ""
 
 
-def build_map_prompt(filename: str, profile: str | None, sec: Section, atoms: list[AtomItem], known: list[Known],
+def build_map_prompt(filename: str, module_key: str | None, sec: Section, atoms: list[AtomItem], known: list[Known],
                      *, lang: str | None = None, brief: str = "") -> str:
-    module = PROFILE_MODULES.get(profile or "", PROFILE_MODULES[DEFAULT_PROFILE])
+    module = PROFILE_MODULES.get(module_key or "", PROFILE_MODULES[DEFAULT_PROFILE])   # 키 = skeleton.profile_module_key
     shown = known[-KNOWN_LIMIT:]
     known_lines = "\n".join(f"{k.kid} {k.name} — {k.definition[:KNOWN_DEF_CHARS]}" for k in shown) or "(아직 없음)"
     body = "\n\n".join(f"[A{atoms[i].idx}]" + (f" p.{atoms[i].page}" if atoms[i].page else "") + f" {atoms[i].title}\n{atoms[i].body}"

@@ -24,10 +24,10 @@ def test_consent_version_depends_on_where_ai_runs():
     from app.config import Settings
 
     local = Settings(_env_file=None, llm_provider="openrouter", llm_base_url_cheap="http://h:11434/v1",
-                     llm_base_url_primary="http://h:11434/v1", embedding_provider="local", rerank_provider="none")
-    cloud = Settings(_env_file=None, llm_provider="openrouter", embedding_provider="openrouter", rerank_provider="openrouter")
+                     llm_base_url_primary="http://h:11434/v1", embedding_provider="local")
+    cloud = Settings(_env_file=None, llm_provider="openrouter", embedding_provider="openrouter")
     half = Settings(_env_file=None, llm_provider="openrouter", llm_base_url_cheap="http://h:11434/v1",
-                    embedding_provider="local", rerank_provider="none")   # 답변(primary)은 여전히 외부
+                    embedding_provider="local")   # 답변(primary)은 여전히 외부
     assert local.ai_processing_local() and local.effective_consent_version().endswith("-local")
     assert not cloud.ai_processing_local() and cloud.effective_consent_version() == cloud.consent_version
     assert not half.ai_processing_local()

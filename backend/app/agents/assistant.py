@@ -21,7 +21,7 @@ import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from uuid import UUID
 
 import httpx
@@ -47,7 +47,7 @@ from app.agents._shared import (
     observed_embedding_provider,
     observed_web_search_provider,
 )
-from app.agents.qa import NO_GROUNDING_MESSAGE, _cited_sources, _make_similarity_fn
+from app.agents.cards import make_similarity_fn as _make_similarity_fn
 from app.config import get_settings
 from app.core import citation
 from app.core import course_info as course_rules
@@ -59,6 +59,7 @@ from app.core.llm import LLMProvider, StructuredOutputError, ToolCall
 from app.core.providers import EmbeddingProvider
 from app.core.tools import (
     COMPOSE_SYSTEM_PROMPT,
+    HEARD_MARK,
     MAX_CALLS_PER_STEP,
     MAX_GENERAL,
     MAX_STEPS,
@@ -73,6 +74,7 @@ from app.core.tools import (
     clean_general,
     numbers_supported,
     observation,
+    outside_problem,
     split_refs,
     wants_task,
 )
@@ -80,9 +82,12 @@ from app.db import SessionLocal
 from app.models import (
     AtomicDocument,
     Collection,
+    DocumentSection,
     Entity,
     LLMCall,
+    Mention,
     Milestone,
+    NodeMetric,
     PlanSuggestion,
     SourceDocument,
     ToolCallLog,
@@ -93,6 +98,7 @@ from app.schemas import (
     AssistantResponse,
     AssistantStepOut,
     NotebookSuggestionOut,
+    QASourceOut,
     SupplementOut,
     WebComposeOut,
     WebSourceOut,
@@ -101,6 +107,7 @@ from app.schemas import (
 log = logging.getLogger(__name__)
 
 AGENT = "assistant"
+NO_GROUNDING_MESSAGE = "제공된 문서에서 근거를 찾지 못했습니다."
 
 
 class ToolError(Exception):
@@ -160,6 +167,9 @@ class ProposeArgs(BaseModel):
 
 
 MAX_PROPOSALS_PER_RUN = 3
+# 정리된 기록만 돌려주는 도구 — 결과(수·일정·공지·점수)가 그대로 답이 된다. 한 걸음이 이것들로만 끝나면 '그만 부르기'만 하는
+# 다음 걸음(판단 모델 1회, 구조 비교 실측 평균 1.6초)을 건너뛰고 작성으로 간다. 자료 검색 뒤에는 모델이 다시 찾는 일이 많아 그대로 둔다
+RECORD_TOOLS = frozenset({"get_review_status", "get_schedule", "get_course_info", "list_notebooks", "get_quiz_results"})
 STEP_MAX_TOKENS = 200        # 걸음 한 번의 출력 상한 — 도구 호출 3개(인자 포함)에 충분, 걸음의 글은 답에 쓰지 않는다(400이면 Sonnet이 끝 걸음에 7초)
 
 
@@ -317,10 +327,10 @@ def _search_documents(ctx: _Ctx, a: SearchArgs) -> _Result:
     except (httpx.HTTPError, ValueError, KeyError) as exc:
         raise ToolError(f"임베딩 서비스에 닿지 못했다: {type(exc).__name__}") from exc
     fused = reciprocal_rank_fusion(
-        [_retrieval.dense_search(ctx.db, ctx.user_id, vec),
-         _retrieval.sparse_search(ctx.db, ctx.user_id, a.query),
-         _retrieval.graph_search(ctx.db, ctx.user_id, a.query)],
-        weights=[1.0, 1.0, 0.5], top_n=a.top_k * (3 if ctx.collection_id else 1),   # 노트북 밖 결과를 걸러도 top_k가 남게
+        [_retrieval.dense_search(ctx.db, ctx.user_id, vec, collection_id=ctx.collection_id),
+         _retrieval.sparse_search(ctx.db, ctx.user_id, a.query, collection_id=ctx.collection_id),
+         _retrieval.graph_search(ctx.db, ctx.user_id, a.query, collection_id=ctx.collection_id)],
+        weights=[1.0, 1.0, 0.5], top_n=a.top_k,   # 노트북 범위는 채널 질의에서 건다(아래 meta 조건은 안전망)
     )
     ids = [cid for cid, _s in fused]
     if not ids:
@@ -669,19 +679,22 @@ def run(
     record: bool = True,
     collection_id: UUID | None = None,
     lobby: bool = False,
+    light: bool = False,
+    light_resets_at: datetime | None = None,
 ) -> AssistantResponse:
     """llm = 도구를 고르는 모델, compose_llm = 답을 쓰는 모델(없으면 llm). 역할별로 다른 모델을 쓸 수 있게 나눴다 —
     도구 호출 벤치(devtools/tool_bench.py)가 역할마다 고른다('역할별 모델 선정').
     control = 진행 이벤트·중단·상한(없으면 설정값으로, 이벤트는 버림). run_id = tool_calls.session_id(실행 기록 묶음).
     session = 질문 세션(assistant_sessions, 없으면 새로) — 남의 세션이면 LookupError. record=False면 실행 기록을 남기지 않는다(벤치).
-    실행 기록(assistant_runs)은 성공·기권·중단·상한뿐 아니라 예외로 끝나도 남긴다."""
+    실행 기록(assistant_runs)은 성공·기권·중단·상한뿐 아니라 예외로 끝나도 남긴다.
+    light = 이번 창의 판단 모델 질문을 다 썼다(usage.question_model) → 걸음·작성 모두 가벼운 모델, 응답에 표시."""
     owns_db = db is None
     db = db or SessionLocal()
     if llm is None:   # 기본 경로: 걸음 = 설정 역할(기본 judge), 작성 = judge — 넘겨받은 llm이 있으면(벤치·테스트) 둘 다 그것
         step_role = get_settings().assistant_step_role
-        llm = default_llm_provider("bulk" if step_role in ("bulk", "cheap") else "judge")
+        llm = default_llm_provider("bulk" if light or step_role in ("bulk", "cheap") else "judge")
         # 로비는 정리된 기록(수업 정보·일정·복습)만 다뤄 작은 모델로 충분하다 — 판단 모델은 노트북 도우미(자료 근거·추론)에
-        composer = compose_llm or default_llm_provider("bulk" if lobby else "judge")
+        composer = compose_llm or default_llm_provider("bulk" if lobby or light else "judge")
     else:
         composer = compose_llm or llm
     control = control or RunControl.from_settings()
@@ -713,6 +726,7 @@ def run(
         resp.run_id = session_id
         resp.session_id = conversation
         resp.llm_calls = control.llm_calls
+        resp.light_model, resp.light_resets_at = light, light_resets_at if light else None
         if record:
             run_log.save(db, run_id=session_id, user_id=user_id, session_id=conversation, question=question, resp=resp,
                          tally=ctx.tally, evidence=run_log.evidence_rows(book, ctx.tally),
@@ -746,7 +760,9 @@ def _answer(ctx: _Ctx, question: str, llm: LLMProvider, composer: LLMProvider, s
     ctx.control.count_llm()
     t0 = time.monotonic()
     try:
-        result = composer.structured(AssistantComposeOut, system=COMPOSE_SYSTEM_PROMPT, user=build_compose_prompt(question, book))
+        # 로비는 자료 밖 보충을 하지 않는다 — 노트북·서재 질문만 '근거도 보충도 없는' 출력을 되돌린다
+        result = composer.structured(AssistantComposeOut, system=COMPOSE_SYSTEM_PROMPT, user=build_compose_prompt(question, book),
+                                     check=None if ctx.lobby else outside_problem)
     except StructuredOutputError as exc:
         _log_llm(ctx, composer, "assistant_compose", None, 0, str(exc)[:500], _ms(t0))
         db.commit()
@@ -772,6 +788,8 @@ def _supplement(ctx: _Ctx, question: str, composed: AssistantComposeOut, resp: A
     web = 확인이 필요한 사실일 때만 검색 1회 → W번호 발췌로 다시 쓰고 발췌와 대조해 통과한 문장만.
     웹 검색이 꺼져 있으면(공급자 none) web은 general로 내린다 — 일반 설명 문장이 없으면 보충 없음."""
     outside = composed.outside
+    if outside == "none" and not resp.grounded and any(g.strip() for g in composed.general):
+        outside = "general"   # 근거 문장이 검증에서 모두 떨어졌으면 — 모델이 써 둔 일반 설명이 있으면 기권 대신 그것으로
     if outside == "web" and (get_settings().web_search_provider == "none" or not composed.web_query.strip()
                              or ctx.control.cancel.is_set() or ctx.control.llm_calls + 1 > ctx.control.max_llm_calls):
         outside = "general"
@@ -894,7 +912,19 @@ def _collect(ctx: _Ctx, question: str, llm: LLMProvider, session_id: UUID,
     messages: list[dict] = [{"role": "system", "content": system}, {"role": "user", "content": question}]
     tools = ctx.registry.definitions()
     nudged = False
-    for step in range(1, MAX_STEPS + 1):
+    first = 1
+    if _should_prefetch(ctx, question):
+        # 노트북 질문은 거의 늘 자료 검색이 첫 걸음이었다 — 그 걸음(판단 모델 1회, 5~15초)을 코드가 대신한다(11-16 검토).
+        # 모델은 결과를 본 상태에서 시작해 충분하면 바로 끝내고, 모자라면 다른 검색어·도구를 고른다
+        query = question.split(HEARD_MARK, 1)[0].strip()[:300]
+        call = ToolCall("prefetch", "search_documents", json.dumps({"query": query}, ensure_ascii=False))
+        control.send("step", step=1, phase="decided", tools=[call.name])
+        messages.append({"role": "assistant", "content": "", "tool_calls": [
+            {"id": call.id, "type": "function", "function": {"name": call.name, "arguments": call.arguments}}]})
+        messages.append({"role": "tool", "tool_call_id": call.id, "content": _run_call(ctx, call, 1, session_id, trace)})
+        ctx.db.commit()
+        first = 2
+    for step in range(first, MAX_STEPS + 1):
         halt = control.collect_stop()
         if halt:
             return step - 1, halt
@@ -909,6 +939,8 @@ def _collect(ctx: _Ctx, question: str, llm: LLMProvider, session_id: UUID,
                    else llm.tool_step(messages, tools, max_tokens=STEP_MAX_TOKENS))
         except StructuredOutputError as exc:
             _log_llm(ctx, llm, "assistant_step", None, 0, str(exc)[:500], _ms(t0))
+            if step == first and first > 1:   # 미리 찾은 결과는 있다 — 그것으로 작성한다
+                return first - 1, "fallback"
             if step == 1 and not trace:
                 # 첫 걸음부터 실패 — 도구 호출을 지원하지 않는 작은 모델(노트북 비상용 gemma e4b 등)이거나 서버 오류.
                 # 기권으로 끝내지 않고 고정 워크플로(질문으로 검색 1회 → 작성 → 검증)로 내려간다(폴백)
@@ -940,7 +972,15 @@ def _collect(ctx: _Ctx, question: str, llm: LLMProvider, session_id: UUID,
             obs = _run_call(ctx, c, step, session_id, trace)
             messages.append({"role": "tool", "tool_call_id": c.id, "content": obs})
         ctx.db.commit()
+        if {c.name for c in calls} <= RECORD_TOOLS and all(t.ok for t in trace[-len(calls):]) and not wants_task(question):
+            return step, "done"
     return MAX_STEPS, "max_steps"
+
+
+def _should_prefetch(ctx: _Ctx, question: str) -> bool:
+    """노트북 안 질문이고 할 일 요청이 아니면 질문으로 먼저 찾는다(로비·서재는 도구가 다양해 모델이 고른다)."""
+    return ctx.collection_id is not None and not ctx.lobby and not wants_task(question) \
+        and bool(question.split(HEARD_MARK, 1)[0].strip())
 
 
 def _run_call(ctx: _Ctx, call: ToolCall, step: int, session_id: UUID, trace: list[AssistantStepOut]) -> str:
@@ -1062,3 +1102,39 @@ def _located_sources(db: Session, user_id: UUID, publishable, bodies: dict[UUID,
 
 def _ms(t0: float) -> int:
     return int((time.monotonic() - t0) * 1000)
+
+
+def _cited_sources(db: Session, user_id: UUID, publishable) -> list[QASourceOut]:
+    """검증을 통과한 문장들이 인용한 원자문서를 첫 인용 순으로 — 화면의 [1], [2] 번호가 이 순서다."""
+    order: list[UUID] = []
+    for c in publishable:
+        for sid in c.claim.source_ids:
+            if sid not in order:
+                order.append(sid)
+    if not order:
+        return []
+    rows = {
+        r.id: r for r in db.execute(
+            select(AtomicDocument.id, AtomicDocument.title, AtomicDocument.source_id,
+                   SourceDocument.filename, DocumentSection.path, AtomicDocument.page_start, AtomicDocument.anchor_text)
+            .join(SourceDocument, SourceDocument.id == AtomicDocument.source_id)
+            .outerjoin(DocumentSection, DocumentSection.id == AtomicDocument.section_id)
+            .where(AtomicDocument.id.in_(order), AtomicDocument.user_id == user_id)
+        ).all()
+    }
+    top_entity: dict[UUID, UUID] = {}
+    for atomic_id, entity_id, _pr in db.execute(
+        select(Mention.atomic_id, Mention.entity_id, NodeMetric.pagerank)
+        .join(NodeMetric, (NodeMetric.node_id == Mention.entity_id) & (NodeMetric.node_kind == "entity"))
+        .where(Mention.atomic_id.in_(order), NodeMetric.user_id == user_id)
+        .order_by(Mention.atomic_id, NodeMetric.pagerank.desc())
+    ).all():
+        top_entity.setdefault(atomic_id, entity_id)
+    return [
+        QASourceOut(
+            id=i, title=rows[i].title, source_id=rows[i].source_id, source_filename=rows[i].filename,
+            section_path=list(rows[i].path or []), entity_id=top_entity.get(i),
+            page=None if rows[i].page_start is None else rows[i].page_start + 1, anchor_text=rows[i].anchor_text,
+        )
+        for i in order if i in rows
+    ]

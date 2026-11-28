@@ -1,10 +1,11 @@
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api import (
+    admin,
     assistant,
     auth,
     cards,
@@ -12,12 +13,15 @@ from app.api import (
     documents,
     graph,
     lecture,
+    mock_exams,
     planning,
-    qa,
     quizzes,
+    studio,
     suggestions,
+    timetable,
     usage,
 )
+from app.api.deps import require_access
 from app.config import get_settings
 
 settings = get_settings()
@@ -52,7 +56,8 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-_docs = {} if not settings.public_demo else {"docs_url": None, "redoc_url": None, "openapi_url": None}
+# API 문서(/docs·/openapi.json)는 개발 환경에서만 — 운영·공개 시연에서는 모든 경로 목록을 바깥에 보이지 않는다(11-16 배포 점검)
+_docs = {} if settings.environment == "development" and not settings.public_demo else {"docs_url": None, "redoc_url": None, "openapi_url": None}
 app = FastAPI(title="Synapse", version="0.1.0", lifespan=lifespan, **_docs)
 
 MAX_REQUEST_BYTES = 21 * 1024 * 1024   # 업로드 상한 20MB + 여유. multipart는 본문 전체를 먼저 받으므로 Content-Length로 미리 거절
@@ -77,26 +82,33 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# 인증(/auth)만 열어 두고 나머지는 전부 이용 코드 게이트 뒤에 둔다(alembic 0030, deps.require_access) — 코드 없는 계정은
+# 로그인·코드 등록·동의 조회 말고는 아무것도 부르지 못한다. 새 라우터를 더할 때도 dependencies=GATED를 붙인다
+# (tests/test_access_gate.py가 빠뜨린 라우터를 잡는다).
+GATED = [Depends(require_access)]
 app.include_router(auth.router, prefix="/auth", tags=["auth"])
-app.include_router(documents.router, prefix="/documents", tags=["documents"])
-app.include_router(documents.atomics_router, prefix="/atomics", tags=["documents"])
-app.include_router(collections.router, prefix="/collections", tags=["collections"])
-app.include_router(collections.documents_router, prefix="/documents", tags=["collections"])
-app.include_router(cards.router, prefix="/cards", tags=["cards"])
-app.include_router(qa.router, prefix="/qa", tags=["qa"])
-app.include_router(assistant.router, prefix="/assistant", tags=["assistant"])
-app.include_router(graph.router, prefix="/graph", tags=["graph"])
-app.include_router(suggestions.router, prefix="/suggestions", tags=["suggestions"])
-app.include_router(planning.tasks_router, prefix="/tasks", tags=["planning"])
-app.include_router(planning.milestones_router, prefix="/milestones", tags=["planning"])
-app.include_router(planning.planning_router, prefix="/planning", tags=["planning"])
-app.include_router(usage.router, prefix="/usage", tags=["usage"])
-app.include_router(lecture.recordings_router, prefix="/recordings", tags=["lecture"])
-app.include_router(lecture.ink_router, prefix="/ink", tags=["lecture"])
-app.include_router(lecture.notes_router, prefix="/notes", tags=["lecture"])
-app.include_router(lecture.documents_router, prefix="/documents", tags=["lecture"])
-app.include_router(quizzes.router, prefix="/quizzes", tags=["quizzes"])
-app.include_router(lecture.course_router, prefix="/course-items", tags=["lecture"])
+app.include_router(documents.router, prefix="/documents", tags=["documents"], dependencies=GATED)
+app.include_router(documents.atomics_router, prefix="/atomics", tags=["documents"], dependencies=GATED)
+app.include_router(collections.router, prefix="/collections", tags=["collections"], dependencies=GATED)
+app.include_router(collections.documents_router, prefix="/documents", tags=["collections"], dependencies=GATED)
+app.include_router(cards.router, prefix="/cards", tags=["cards"], dependencies=GATED)
+app.include_router(assistant.router, prefix="/assistant", tags=["assistant"], dependencies=GATED)
+app.include_router(graph.router, prefix="/graph", tags=["graph"], dependencies=GATED)
+app.include_router(suggestions.router, prefix="/suggestions", tags=["suggestions"], dependencies=GATED)
+app.include_router(planning.tasks_router, prefix="/tasks", tags=["planning"], dependencies=GATED)
+app.include_router(planning.milestones_router, prefix="/milestones", tags=["planning"], dependencies=GATED)
+app.include_router(planning.planning_router, prefix="/planning", tags=["planning"], dependencies=GATED)
+app.include_router(usage.router, prefix="/usage", tags=["usage"], dependencies=GATED)
+app.include_router(lecture.recordings_router, prefix="/recordings", tags=["lecture"], dependencies=GATED)
+app.include_router(lecture.ink_router, prefix="/ink", tags=["lecture"], dependencies=GATED)
+app.include_router(lecture.notes_router, prefix="/notes", tags=["lecture"], dependencies=GATED)
+app.include_router(lecture.documents_router, prefix="/documents", tags=["lecture"], dependencies=GATED)
+app.include_router(quizzes.router, prefix="/quizzes", tags=["quizzes"], dependencies=GATED)
+app.include_router(mock_exams.router, prefix="/mock-exams", tags=["mock-exams"], dependencies=GATED)
+app.include_router(timetable.router, prefix="/timetable", tags=["timetable"], dependencies=GATED)
+app.include_router(studio.router, prefix="/studio", tags=["studio"], dependencies=GATED)
+app.include_router(admin.router, prefix="/admin", tags=["admin"], dependencies=GATED)
+app.include_router(lecture.course_router, prefix="/course-items", tags=["lecture"], dependencies=GATED)
 
 
 @app.get("/health")
@@ -108,20 +120,22 @@ def health() -> dict:
 def health_deps() -> dict:
     """외부 런타임 도달 가능 여부. 환경 이관 후 첫 점검에 쓴다.
 
-    OpenRouter가 LLM·임베딩·재랭킹의 단일 경로다 — `openrouter_key`가 실질적으로
-    유일한 필수 항목이다. Ollama/llama.cpp는 embedding_provider=ollama / rerank_provider=llamacpp로
+    OpenRouter가 LLM·임베딩의 단일 경로다 — `openrouter_key`가 실질적으로
+    유일한 필수 항목이다. Ollama는 embedding_provider=ollama로
     되돌렸을 때만 의미가 있으므로, 그때만 점검 목록에 넣는다.
     """
     import httpx
 
+    # 운영에서는 닫는다 — 로그인 없이 열려 있어 API 키 설정 여부가 바깥에 보이고, 부를 때마다 외부로 요청이 나간다(11-25 배포 강의 점검).
+    # 개발 도구(e2e_real·seed_sample)는 개발 서버에서 로그인 전에 이것으로 mock 여부를 본다
+    if settings.environment != "development":
+        raise HTTPException(status_code=404)
     if settings.mock_mode:
-        return {"mode": "mock", "openrouter_key": "disabled", "llm": "mock", "embedding": "mock", "rerank": "none"}
+        return {"mode": "mock", "openrouter_key": "disabled", "llm": "mock", "embedding": "mock"}
     out: dict[str, str] = {"openrouter_key": "set" if settings.openrouter_api_key else "missing"}
     checks: dict[str, str] = {}
     if settings.embedding_provider == "ollama":
         checks["ollama"] = f"{settings.ollama_base_url}/api/tags"
-    if settings.rerank_provider == "llamacpp":
-        checks["llamacpp"] = f"{settings.llamacpp_base_url}/health"
     # 온프레미스: 역할별 로컬 서버 — OpenAI 호환 서버는 /v1/models를 연다
     for role in ("judge", "bulk", "vision"):
         if base := getattr(settings, f"llm_base_url_{role}"):

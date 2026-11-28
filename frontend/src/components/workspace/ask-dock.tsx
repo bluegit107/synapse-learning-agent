@@ -7,6 +7,7 @@ import { AgentProposals } from "@/components/agent-proposals";
 import { AgentTrace } from "@/components/agent-trace";
 import { useConsented } from "@/components/consent-notice";
 import { OutsideAnswer } from "@/components/outside-answer";
+import { LightModelNote, useLimitErrorText } from "@/components/app/usage-bar";
 import { QAAnswer } from "@/components/qa-answer";
 import { tk, useT } from "@/i18n";
 import { api, ApiError } from "@/lib/api";
@@ -50,6 +51,7 @@ export function AskDock({
   onOpenSource?: (sourceId: string, page: number, anchor?: string | null, pageEnd?: number | null) => void;
 }) {
   const t = useT();
+  const limitText = useLimitErrorText();
   const consented = useConsented();
   const [question, setQuestion] = useState("");
   const [asked, setAsked] = useState<string | null>(null);
@@ -136,7 +138,8 @@ export function AskDock({
   }
 
   function failMessage(err: unknown): string {
-    return err instanceof ApiError && err.status === 503 ? err.message : t("답을 만들지 못했습니다. 잠시 뒤 다시 시도해 주세요.");
+    if (err instanceof ApiError && err.status === 503) return err.message;
+    return limitText(err) ?? t("답을 만들지 못했습니다. 잠시 뒤 다시 시도해 주세요.");
   }
 
   async function stop() {
@@ -248,6 +251,7 @@ export function AskDock({
                   <Icon name="info" size={14} /> {t("자료에는 이 내용이 없습니다.")}
                 </p>
               )}
+              <LightModelNote result={shown} />
               {shown && <OutsideAnswer supplement={shown.supplement ?? []} webSources={shown.web_sources ?? []} />}
               {busy && run.proposals.length > 0 && <AgentProposals items={run.proposals} compact />}
               {result &&

@@ -28,7 +28,7 @@ def _it(text, gloss="뜻", kind="expression", importance="core", example=None, e
 
 def test_router_sends_language_to_expressions_and_rest_to_concepts():
     assert workflows.route("language") == "expressions"
-    assert {workflows.route(p) for p in ("theory", "engineering", "quantitative", "history", None, "unknown")} == {"concepts"}
+    assert {workflows.route(p) for p in ("concept", "procedure", "memorize", None, "unknown")} == {"concepts"}
 
 
 def test_fold_ignores_accents_case_and_spanish_punctuation():
