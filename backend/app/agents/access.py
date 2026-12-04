@@ -1,7 +1,7 @@
 """이용 코드와 이용 권한(alembic 0030) — 계정은 누구나 만들고, 기능은 코드를 등록한 계정만 쓴다.
 
 막는 곳은 api/deps.require_access 하나다(인증 라우터를 뺀 모든 라우터에 걸린다). 코드 발급·폐기는 화면이 아니라
-사용자 피드백 명령(devtools/access_codes.py)으로만 한다 — 관리자 화면을 열지 않으면 그 화면이 뚫릴 일도 없다.
+관리자 명령(devtools/access_codes.py)으로만 한다 — 관리자 화면을 열지 않으면 그 화면이 뚫릴 일도 없다.
 """
 from __future__ import annotations
 
@@ -104,7 +104,7 @@ def redeem(db: Session, user: User, raw: str, *, now: datetime | None = None) ->
     return grant
 
 
-# --- 사용자 피드백 명령(devtools/access_codes.py)이 쓰는 것 ------------------------------------------------
+# --- 관리자 명령(devtools/access_codes.py)이 쓰는 것 ------------------------------------------------
 
 def create_codes(db: Session, *, count: int = 1, plan: str = "beta", max_uses: int = 1, grant_days: int | None = None,
                  valid_days: int | None = None, note: str | None = None, now: datetime | None = None) -> list[str]:

@@ -54,8 +54,10 @@ class Settings(BaseSettings):
     #   vision  이미지 입력: 쪽 전사·그림 설명 — 멀티모달 모델
     # 옛 환경 변수 이름(LLM_MODEL·LLM_MODEL_CHEAP·LLM_BASE_URL_PRIMARY·LLM_BASE_URL_CHEAP)도 그대로 받는다.
     llm_model_judge: str = Field("anthropic/claude-sonnet-4.5", validation_alias=AliasChoices("llm_model_judge", "llm_model"))
-    llm_model_bulk: str = Field("google/gemini-2.5-flash", validation_alias=AliasChoices("llm_model_bulk", "llm_model_cheap"))
-    llm_model_vision: str = "google/gemini-2.5-flash"
+    # 2026-12-02: google/gemini-2.5-flash가 OpenRouter에서 내려갔다(404 "no provider serves this model"). 같은 계열 후보 시험
+    # (측정 DB, 퀴즈 6 + 슬라이드): 3-flash-preview 통과(19초·13.8초, 대조 탈락 0) · 3.7-flash·3.5-flash-lite는 사고(reasoning)를 끌 수 없어 400
+    llm_model_bulk: str = Field("google/gemini-3-flash-preview", validation_alias=AliasChoices("llm_model_bulk", "llm_model_cheap"))
+    llm_model_vision: str = "google/gemini-3-flash-preview"
     # 온프레미스: 값이 있으면 그 역할은 이 OpenAI 호환 로컬 서버(…/v1)로 간다. 모델 이름은 위 칸에 그 서버의 이름을.
     #   예) LLM_BASE_URL_BULK=http://192.168.0.20:11434/v1  LLM_MODEL_BULK=qwen3:30b-a3b   (Ollama)
     # 비우면 OpenRouter. 역할마다 섞을 수 있다(대량만 로컬, 판단은 OpenRouter 등).
@@ -79,7 +81,7 @@ class Settings(BaseSettings):
     # 골격 단계가 실패하면 R2로 되돌아간다. mock 모드·가짜 LLM에서는 쓰지 않는다
     skeleton_stage: bool = True
 
-    # --- 임베딩·재랭킹: OpenRouter 매니지드 단일 경로 ---
+    # --- 임베딩: OpenRouter 매니지드 단일 경로 ---
     embedding_provider: str = "openrouter"         # openrouter(기본) | local(OpenAI 호환 로컬 서버) | ollama
     embedding_model: str = "bge-m3"
     embedding_base_url: str = ""                   # embedding_provider=local일 때 …/v1 (예: http://192.168.0.20:11434/v1)
@@ -94,6 +96,17 @@ class Settings(BaseSettings):
     # 실측(2026-10-31, 3분·4모델): whisper는 언어를 ko로 고정하면 영어 말을 번역·혼합하고 '감사합니다'를 지어냈다.
     # gpt-4o-mini-transcribe가 가장 깨끗하고 빠르고(p50 1.05s) 싸다($0.0045/시간). 언어는 고정하지 않는다(자동)
     stt_model: str = "openai/gpt-4o-mini-transcribe"
+    # 전사 단가(USD/분) — 사용량 한도·하루 상한이 STT도 세게. OpenAI 공시가($0.003/분)로 넉넉히 잡는다(실측 청구는 더 쌀 수 있다)
+    stt_usd_per_min: float = 0.003
+    # 녹음 중 '교수님이 말하는 쪽' 자동 찾기(0031, core/slide_match). 12-03 관리자: 실제 수업은 자료 여러 개를 오가서 한 자료 안의
+    # 쪽 추적은 비현실적 → 기본 끔. 끄면 조각의 쪽 = 학생이 보던 쪽(page_by='view'), 임베딩 호출도 없다. 켜려면 SLIDE_FOLLOW=true
+    slide_follow: bool = False
+    # 스튜디오 오디오 음성 합성(11-30, core/tts): auto | none | mock | openrouter. auto = LLM이 이미 OpenRouter(클라우드)일 때만 같은 키로
+    # — 로컬 LLM 설정은 그대로 외부 전송 0. 시험 호출로 qwen3-tts(오픈 가중치, mp3) — 목소리는 꼭 지정(A 설명 sohee, B 질문 aiden)
+    tts_provider: str = "auto"
+    tts_model: str = "qwen/qwen3-tts-1.7b"
+    tts_voices: str = "sohee,aiden"
+    tts_usd_per_char: float = 0.00002
     # 개발용(실측): 녹음 조각 오디오를 storage/recordings/<녹음>/에 남긴다 — 같은 조각으로 STT 모델을 비교(devtools/stt_eval.py).
     # 실서비스에서는 끈다(수업 음성 원본 보관은 동의·보존 정책이 정해진 뒤)
     stt_keep_audio: bool = False
@@ -102,7 +115,7 @@ class Settings(BaseSettings):
     ollama_base_url: str = "http://localhost:11434"
 
     # --- 테스트용 전면 mock 스위치 ---
-    # MOCK_MODE=1이면 OpenRouter 키를 비우고 LLM·임베딩·재랭킹을 전부 네트워크 없는 mock으로 바꾼다.
+    # MOCK_MODE=1이면 OpenRouter 키를 비우고 LLM·임베딩을 전부 네트워크 없는 mock으로 바꾼다.
     # .env에 실제 키가 있어도 무시된다 — 브라우저 E2E 테스트가 과금 호출을 하지 않는다는 보장.
     mock_mode: bool = False
 
@@ -120,7 +133,7 @@ class Settings(BaseSettings):
     # 이메일+비밀번호 로그인: auto = 개발 환경(ENVIRONMENT=development)에서만 켠다(테스트 계정·스크립트용),
     # 운영에서는 꺼서 외부 인증만 받는다. on/off로 강제할 수 있다.
     password_auth: str = "auto"
-    # 새 회원가입 허용. 공개 시연(임시 터널)에서는 끈다 — 이미 있는 계정만 로그인(사용자 피드백: "내 계정 하나만")
+    # 새 회원가입 허용. 공개 시연(임시 터널)에서는 끈다 — 이미 있는 계정만 로그인(관리자: "내 계정 하나만")
     registration_open: bool = True
     # 공개 시연(임시 터널, dev-up.sh PUBLIC=1): API 문서(/docs·/openapi.json)를 닫고, 자리표시자 JWT 시크릿이면 기동을 막는다.
     # 개발 모드(ENVIRONMENT=development)라도 바깥에 열리는 순간은 운영과 같은 최소 방어가 필요하다(코드 리뷰 2026-10-12)
@@ -136,7 +149,7 @@ class Settings(BaseSettings):
     trust_proxy_headers: bool = False
     # 서비스 전체의 하루(UTC) LLM 비용 상한(USD, llm_calls 합). 닿으면 새 처리·질문·생성을 429로 막는다(열람·복습은 된다). 0 = 없음
     global_daily_usd: float = 0.0
-    # 사용자 피드백 계정(쉼표로 여럿) — 관리 화면(admin, 읽기 전용)을 연다. 비우면 아무도 못 연다(-8)
+    # 관리자 계정(쉼표로 여럿) — 관리 화면(admin, 읽기 전용)을 연다. 비우면 아무도 못 연다(-8)
     admin_emails: str = ""
 
     def is_admin(self, email: str | None) -> bool:
@@ -181,7 +194,7 @@ class Settings(BaseSettings):
     # 수집(도구 걸음)은 그 65%까지, 나머지는 답 작성 1회 몫. 호출 수 상한은 걸음·작성·대체 호출을 센다(임베딩 제외)
     assistant_deadline_s: float | None = None
     assistant_max_llm_calls: int = 8
-    # 도구를 고르는 걸음의 모델 역할(bulk|judge — 옛 값 cheap|primary도 받는다). 답 작성은 항상 judge. '작은 모델 라우팅'
+    # 도구를 고르는 걸음의 모델 역할(bulk|judge — 옛 값 cheap|primary도 받는다). 답 작성은 judge(로비·가벼운 모드는 bulk). '작은 모델 라우팅'
     # 실측(2026-10-14): gemini-2.5-flash 걸음은 중앙값 2~3초지만 9번 중 3번 12~25초로 튀었다(OpenRouter 대기) → 기본 judge.
     assistant_step_role: str = "judge"
     # 녹음을 마치거나 전사를 가져오면 수업 정보(과제·시험·공지·팁)를 뒤에서 한 번 뽑는다(bulk, alembic 0026)
@@ -235,7 +248,7 @@ class Settings(BaseSettings):
         llm_local = self.llm_provider == "ollama_local" or (bool(self.llm_base_url_bulk) and bool(self.llm_base_url_judge))
         return (llm_local and self.embedding_provider in ("local", "ollama", "mock")
                 and self.web_search_provider in ("none", "mock") and self.ocr_provider in ("none", "mock")
-                and self.stt_provider in ("none", "mock")
+                and self.stt_provider in ("none", "mock") and self.tts_provider in ("none", "mock", "auto")
                 and self.vision_route() != "cloud")
 
     def effective_consent_version(self) -> str:
@@ -250,6 +263,7 @@ class Settings(BaseSettings):
             self.web_search_provider = "mock"
             self.ocr_provider = "mock"
             self.stt_provider = "mock"
+            self.tts_provider = "mock"
         return self
 
     class Config:

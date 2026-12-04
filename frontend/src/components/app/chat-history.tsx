@@ -38,7 +38,7 @@ export function ChatHistory({ scope, collectionId, current, onPick, onNew }: {
         <Icon name="clock" size={15} />
       </button>
       {open && (
-        <div className="absolute top-9 right-0 z-30 flex max-h-80 w-72 flex-col overflow-hidden rounded-md border border-line bg-surface shadow-[0_8px_24px_rgb(0_0_0/0.1)]">
+        <div className="absolute top-9 right-0 z-30 flex max-h-80 w-72 flex-col overflow-hidden rounded-xl bg-surface shadow-[0_8px_24px_rgb(0_0_0/0.1)]">
           <button type="button" onClick={() => (setOpen(false), onNew())}
             className="flex items-center gap-2 border-b border-line px-3 py-2 text-left text-meta text-ink hover:bg-sunken">
             <Icon name="plus" size={13} /> {t("새 대화")}

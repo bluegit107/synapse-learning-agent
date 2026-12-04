@@ -1,6 +1,6 @@
 "use client";
 
-// 관리 화면(-8, 2026-11-28) — 사용자 피드백용 읽기 전용 현황 한 장: 사용자·이용 코드·비용(오늘·7일·30일·하루 상한)·기능별 비용·
+// 관리 화면(-8, 2026-11-28) — 관리자용 읽기 전용 현황 한 장: 사용자·이용 코드·비용(오늘·7일·30일·하루 상한)·기능별 비용·
 // 14일 비용 막대·비용 많은 사용자(이메일 가림)·실패. 쓰기는 없다(코드 발급·회수는 devtools/access_codes 명령).
 import { useEffect, useState, type ReactNode } from "react";
 import { AppBar } from "@/components/app/app-bar";
@@ -12,7 +12,7 @@ const usd = (v: number) => `$${v < 1 ? v.toFixed(3) : v.toFixed(2)}`;
 
 function Tile({ label, value, sub }: { label: string; value: ReactNode; sub?: ReactNode }) {
   return (
-    <div className="rounded-[14px] border border-line bg-surface p-4">
+    <div className="rounded-[20px] bg-surface p-4">
       <div className="text-meta text-ink-muted">{label}</div>
       <div className="mt-1 text-title font-semibold tabular-nums">{value}</div>
       {sub && <div className="mt-1 text-micro text-ink-faint tabular-nums">{sub}</div>}
@@ -22,7 +22,7 @@ function Tile({ label, value, sub }: { label: string; value: ReactNode; sub?: Re
 
 function Panel({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="rounded-[14px] border border-line bg-surface p-4">
+    <section className="rounded-[20px] bg-surface p-4">
       <h2 className="mb-3 text-ui font-semibold text-ink-muted">{title}</h2>
       {children}
     </section>

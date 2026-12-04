@@ -43,12 +43,13 @@ export function mockOutput(e: MockExamOut): StudioOutput {
 export function docOutput(d: StudioDocOut): StudioOutput {
   return { id: d.id, kind: d.kind, title: d.title, at: Date.parse(d.created_at), docId: d.id };
 }
-const DOC_KINDS: StudioKind[] = ["guide", "briefing", "infographic", "audio", "video"];
+const DOC_KINDS: StudioKind[] = ["guide", "briefing", "infographic", "slides", "audio", "video"];
 
 const TILES: { kind: StudioKind; icon: IconName; label: string }[] = [
   { kind: "guide", icon: "book", label: tk("학습 가이드") },
   { kind: "briefing", icon: "note", label: tk("브리핑") },
   { kind: "infographic", icon: "image", label: tk("인포그래픽") },
+  { kind: "slides", icon: "board", label: tk("슬라이드") },
   { kind: "audio", icon: "headphones", label: tk("오디오 개요") },
   { kind: "video", icon: "video", label: tk("영상 개요") },
   { kind: "mindmap", icon: "graph", label: tk("마인드맵") },
@@ -93,6 +94,22 @@ export function Studio({ notebookId, onOpen, onMindmap, refreshKey = 0 }: {
     api.listStudioDocs(notebookId).then((ds) => setDocs(ds.map(docOutput)), () => setDocs([]));
   }, [notebookId, tick, refreshKey]);
   const hasWrong = quizzes.some((q) => q.score && q.score.split("/")[0] !== q.score.split("/")[1]);
+
+  // Anki 덱(.apkg) — 노트북 카드 전부, 근거 쪽은 뒷면에(11-30, NotebookLM 비교)
+  const exportAnki = async () => {
+    setNotice(null);
+    try {
+      const bytes = await api.cardsAnki(notebookId);
+      const url = URL.createObjectURL(new Blob([bytes], { type: "application/apkg" }));
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "synapse-flashcards.apkg";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {
+      setNotice(t("내려받지 못했습니다."));
+    }
+  };
 
   const make = async (kind: StudioKind) => {
     setNotice(null);
@@ -153,8 +170,12 @@ export function Studio({ notebookId, onOpen, onMindmap, refreshKey = 0 }: {
           </button>
         ))}
       </div>
+      <button type="button" onClick={() => void exportAnki()} disabled={busy !== null}
+        className="mt-2 flex items-center gap-1.5 self-end rounded-md px-2 py-1 text-micro text-ink-muted hover:bg-sunken hover:text-ink">
+        <Icon name="upload" size={12} className="rotate-180" /> {t("플래시카드 Anki로 내려받기")}
+      </button>
       {picking && (
-        <div className="mt-3 rounded-xl border border-line bg-paper p-3">
+        <div className="mt-3 rounded-xl bg-paper p-3">
           <div className="mb-2 flex items-center gap-2 text-meta font-semibold">
             <Icon name={STUDIO_ICON[picking]} size={14} /> {t(STUDIO_LABEL[picking])}
           </div>
@@ -171,7 +192,7 @@ export function Studio({ notebookId, onOpen, onMindmap, refreshKey = 0 }: {
               <Segmented value={mockTime} options={MOCK_TIMES.map(([v, l]) => [v, t(l)])} onChange={setMockTime} />
               <textarea value={hint} onChange={(e) => setHint(e.target.value.slice(0, 1000))} rows={3}
                 placeholder={t("출제 경향(선택) — 예: 서술형 3문제, 계산 위주, 증명은 안 나옴")}
-                className="resize-y rounded-md border border-line bg-surface px-2.5 py-2 text-meta outline-none focus:border-line-strong" />
+                className="resize-y rounded-lg bg-surface px-2.5 py-2 text-meta outline-none focus-visible:ring-2 focus-visible:ring-focus" />
               <label className="flex cursor-pointer items-center gap-2 rounded-md border border-dashed border-line px-2.5 py-2 text-meta text-ink-muted hover:border-line-strong">
                 <Icon name="upload" size={14} />
                 <span className="min-w-0 flex-1 truncate">{past ? past.name : t("족보 파일(선택)")}</span>

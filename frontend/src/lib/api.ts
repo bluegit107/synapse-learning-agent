@@ -12,6 +12,7 @@ import type {
   CollectionOut,
   LearningAssist,
   ClassSlot,
+  CourseIn,
   Milestone,
   MockAttemptOut,
   MockExamOut,
@@ -305,16 +306,19 @@ export const api = {
     request<RecordingOut>("/recordings", { method: "POST", body: JSON.stringify(body) }),
   listRecordings: (collectionId: string) => request<RecordingOut[]>(`/recordings?collection=${collectionId}`),
   getRecording: (id: string) => request<RecordingOut>(`/recordings/${id}`),
-  addRecordingChunk: (id: string, audio: Blob, tStartMs: number, tEndMs: number, page: number | null, sourceId: string | null) => {
+  addRecordingChunk: (id: string, audio: Blob, tStartMs: number, tEndMs: number, page: number | null, sourceId: string | null, follow = false) => {
     const form = new FormData();
     const ext = audio.type.includes("mp4") ? "mp4" : audio.type.includes("ogg") ? "ogg" : "webm";
     form.append("file", audio, `chunk.${ext}`);
     form.append("t_start_ms", String(Math.round(tStartMs)));
     form.append("t_end_ms", String(Math.round(tEndMs)));
     if (page) form.append("page", String(page));
-    if (sourceId) form.append("source_id", sourceId);   // 보던 자료 — 서버가 말 내용으로 그 자료의 쪽을 다시 찾는다(0031)
+    if (sourceId) form.append("source_id", sourceId);   // 보던 자료
+    if (follow) form.append("follow", "true");          // '쪽 따라가기'를 켰을 때만 서버가 말 내용으로 그 자료의 쪽을 찾는다(12-03 기본 끔)
     return request<TranscriptSegmentOut | null>(`/recordings/${id}/chunks`, { method: "POST", body: form });
   },
+  translateSegment: (recordingId: string, seq: number) =>
+    request<{ seq: number; text: string }>(`/recordings/${recordingId}/segments/${seq}/translate`, { method: "POST" }),
   stopRecording: (id: string, durationMs: number) =>
     request<RecordingOut>(`/recordings/${id}/stop`, { method: "POST", body: JSON.stringify({ duration_ms: Math.round(durationMs) }) }),
   suggestPageNote: (id: string, sourceId: string, page: number, uptoSeq?: number | null, cueSeq?: number | null) =>
@@ -339,6 +343,8 @@ export const api = {
   timetable: () => request<ClassSlot[]>("/timetable"),
   addClassSlot: (body: Omit<ClassSlot, "id">) => request<ClassSlot>("/timetable", { method: "POST", body: JSON.stringify(body) }),
   deleteClassSlot: (id: string) => request<void>(`/timetable/${id}`, { method: "DELETE" }),
+  saveCourse: (body: CourseIn) => request<ClassSlot[]>("/timetable/courses", { method: "PUT", body: JSON.stringify(body) }),
+  deleteCourse: (collectionId: string) => request<void>(`/timetable/courses/${collectionId}`, { method: "DELETE" }),
   createStudioDoc: (collectionId: string, kind: StudioDocKind) =>
     request<StudioDocOut>("/studio", { method: "POST", body: JSON.stringify({ collection_id: collectionId, kind }) }),
   listStudioDocs: (collectionId: string) => request<StudioDocOut[]>(`/studio?collection=${collectionId}`),
@@ -369,7 +375,7 @@ export const api = {
   // 자료 묶음(폴더형)
   listCollections: () => request<CollectionOut[]>("/collections"),
   createCollection: (name: string) => request<CollectionOut>("/collections", { method: "POST", body: JSON.stringify({ name }) }),
-  updateCollection: (id: string, body: { name?: string; position?: number }) =>
+  updateCollection: (id: string, body: { name?: string; position?: number; icon?: string }) =>
     request<CollectionOut>(`/collections/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   deleteCollection: (id: string) => request<void>(`/collections/${id}`, { method: "DELETE" }),
   deleteDocument: (sourceId: string) => request<void>(`/documents/${sourceId}`, { method: "DELETE" }),
@@ -383,6 +389,11 @@ export const api = {
   getAtomic: (atomicId: string) => request<AtomicLocationOut>(`/atomics/${atomicId}`),
   // 원문 뷰어·학습 지도
   documentFile: (sourceId: string) => requestBytes(`/documents/${sourceId}/file`),
+  studioDocx: (docId: string) => requestBytes(`/studio/${docId}/docx`),
+  studioAudio: (docId: string) => requestBytes(`/studio/${docId}/audio`),
+  studioSlide: (docId: string, n: number) => requestBytes(`/studio/${docId}/slides/${n}`),
+  studioAsset: (docId: string, name: string) => requestBytes(`/studio/${docId}/asset/${name}`),
+  cardsAnki: (collectionId: string) => requestBytes(`/cards/export/anki?collection=${collectionId}`),
   documentText: (sourceId: string) => request<DocumentTextOut>(`/documents/${sourceId}/text`),
   documentMap: (sourceId: string) => request<DocumentMapOut>(`/documents/${sourceId}/map`),
   notebookCurriculum: (collectionId: string) => request<{ collection_id: string; chapters: { week: number | null; map: DocumentMapOut }[] }>(`/collections/${collectionId}/curriculum`),

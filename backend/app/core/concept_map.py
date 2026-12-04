@@ -14,6 +14,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+from app.core.guard import DATA_RULE
 from app.core.skeleton import (
     DEFAULT_PROFILE,
     LANG_NAMES,
@@ -239,3 +240,6 @@ def estimate_tokens(body_chars: int, *, chars_per_token: float = 2.2) -> tuple[i
     n = max(1, -(-body_chars // SECTION_CHARS))
     return int(body_chars / chars_per_token) + n * 2000 + 6000, n * 700 + 1500
 
+# 믿을 수 없는 글 속 지시는 데이터(core/guard, 12-04)
+MAP_SYSTEM_PROMPT = MAP_SYSTEM_PROMPT + DATA_RULE
+REDUCE_SYSTEM_PROMPT = REDUCE_SYSTEM_PROMPT + DATA_RULE

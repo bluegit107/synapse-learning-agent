@@ -27,7 +27,7 @@ def list_collections(db: Session, user_id: UUID) -> list[CollectionOut]:
     rows = db.scalars(
         select(Collection).where(Collection.user_id == user_id).order_by(Collection.position, Collection.created_at)
     ).all()
-    return [CollectionOut(id=c.id, name=c.name, position=c.position, doc_count=counts.get(c.id, 0)) for c in rows]
+    return [CollectionOut(id=c.id, name=c.name, position=c.position, doc_count=counts.get(c.id, 0), icon=c.icon) for c in rows]
 
 
 def create(db: Session, user_id: UUID, name: str) -> CollectionOut:
@@ -38,15 +38,18 @@ def create(db: Session, user_id: UUID, name: str) -> CollectionOut:
     return CollectionOut(id=c.id, name=c.name, position=c.position, doc_count=0)
 
 
-def update(db: Session, user_id: UUID, collection_id: UUID, *, name: str | None, position: int | None) -> CollectionOut:
+def update(db: Session, user_id: UUID, collection_id: UUID, *, name: str | None, position: int | None,
+           icon: str | None = None) -> CollectionOut:
     c = _own(db, user_id, collection_id)
     if name is not None:
         c.name = name.strip()
+    if icon is not None:
+        c.icon = icon or None   # ""면 자동(이름으로 고르기)으로
     if position is not None:
         c.position = position
     db.commit()
     n = db.scalar(select(func.count()).select_from(SourceDocument).where(SourceDocument.collection_id == c.id)) or 0
-    return CollectionOut(id=c.id, name=c.name, position=c.position, doc_count=n)
+    return CollectionOut(id=c.id, name=c.name, position=c.position, doc_count=n, icon=c.icon)
 
 
 def delete(db: Session, user_id: UUID, collection_id: UUID) -> None:

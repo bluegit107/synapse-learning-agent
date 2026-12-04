@@ -23,9 +23,9 @@ from app.db import SessionLocal
 from app.models import SourceDocument
 
 DOCS = {   # 공부 방식마다 처리된 자료 하나(synapse_ab)
-    "concept": "04_Model-based Recommender Systems_part2.pdf",
-    "procedure": "quantum-schrodinger-1d.pdf",
-    "memorize": "history-near-east-early-civilizations.pdf",
+    "concept": "lecture-concept.pdf",
+    "procedure": "lecture-procedure.pdf",
+    "memorize": "lecture-memorize.pdf",
 }
 FORM = {
     "concept": re.compile(r"왜|어떻게|차이|다른|비교|이유|why|how|differ|compare|contrast|instead|rather than|advantage|purpose", re.IGNORECASE),

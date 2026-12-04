@@ -38,6 +38,8 @@ class FakeSettings:
     local_api_key: str = "local"
     local_reasoning_effort: str = ""
     embedding_base_url: str = ""
+    openrouter_referer: str = ""
+    openrouter_title: str = "Synapse"
 
 
 def test_onprem_routes_each_role_to_its_local_endpoint(monkeypatch):
@@ -168,3 +170,12 @@ def test_observed_embedding_skips_empty_input():
     assert db.added == []
 
 
+
+
+def test_openrouter_headers_follow_settings(monkeypatch):
+    """OPENROUTER_TITLE·OPENROUTER_REFERER가 실제 요청 헤더로 간다 — 비우면 보내지 않는다."""
+    s = FakeSettings()
+    s.openrouter_title, s.openrouter_referer = "", "https://example.com"
+    monkeypatch.setattr("app.agents._shared.get_settings", lambda: s)
+    h = default_llm_provider("judge")._headers()
+    assert "X-Title" not in h and h["HTTP-Referer"] == "https://example.com"

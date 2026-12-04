@@ -56,8 +56,9 @@ fi
 
 # --- 3) 프론트 빌드 ---------------------------------------------------------------------------------------
 # 같은 출처: 화면은 /api/* 로 부르고, next.config의 rewrites가 백엔드로 넘긴다. 둘 다 빌드 때 굳으므로 바뀌면 다시 빌드한다
+# NEXT_PUBLIC_OPERATOR_CONTACT(desktop.env)도 빌드 때 굳는다 — 문의처만 바꿔도 다시 빌드되게 STAMP에 넣는다
 export NEXT_PUBLIC_API_BASE=/api API_PROXY_TARGET=http://127.0.0.1:8000
-STAMP="$(cd "$ROOT" && git rev-parse HEAD)-$(cd "$ROOT" && git status --porcelain frontend | md5sum | cut -c1-8)-$NEXT_PUBLIC_API_BASE-$API_PROXY_TARGET"
+STAMP="$(cd "$ROOT" && git rev-parse HEAD)-$(cd "$ROOT" && git status --porcelain frontend | md5sum | cut -c1-8)-$NEXT_PUBLIC_API_BASE-$API_PROXY_TARGET-${NEXT_PUBLIC_OPERATOR_CONTACT:-}"
 if [ "$(cat "$HERE/.frontend-build" 2>/dev/null)" != "$STAMP" ] || [ ! -f "$ROOT/frontend/.next/BUILD_ID" ]; then
   say "프론트 빌드(수 분)"
   (cd "$ROOT/frontend" && npm run build >"$LOGS/frontend-build.log" 2>&1) || fail "프론트 빌드 실패 — $LOGS/frontend-build.log"

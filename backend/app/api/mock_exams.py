@@ -24,13 +24,13 @@ def _nf() -> HTTPException:
     return HTTPException(status.HTTP_404_NOT_FOUND, "not found")
 
 
-async def _past_text(file: UploadFile | None) -> str | None:
+def _past_text(file: UploadFile | None) -> str | None:
     if file is None or not file.filename:
         return None
     ext = file.filename.rsplit(".", 1)[-1].lower() if "." in file.filename else ""
     if ext not in SUPPORTED_TYPES:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "족보는 PDF·DOCX·TXT·MD만 읽을 수 있습니다")
-    content = await file.read(PAST_MAX_BYTES + 1)
+    content = file.file.read(PAST_MAX_BYTES + 1)
     if len(content) > PAST_MAX_BYTES:
         raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "족보 파일은 10MB까지입니다")
     try:
@@ -43,7 +43,7 @@ async def _past_text(file: UploadFile | None) -> str | None:
 
 
 @router.post("", response_model=MockExamOut, status_code=201)
-async def create_mock_exam(
+def create_mock_exam(
     collection_id: UUID = Form(...),
     n: int = Form(15, ge=5, le=30),
     hint: str | None = Form(None, max_length=1000),
@@ -52,7 +52,9 @@ async def create_mock_exam(
     file: UploadFile | None = File(None),
     db: Session = Depends(get_db), user: User = Depends(consented_user),
 ) -> MockExamOut:
-    past = await _past_text(file)
+    # 동기 def — 족보 파싱과 생성(judge·bulk 여러 번, 동기 httpx)이 스레드 풀에서 돈다.
+    # async def였을 때는 만드는 수십 초 동안 서버 전체(녹음 조각 포함)가 멈췄다(--workers 1)
+    past = _past_text(file)
     scope = None
     if milestone_id:
         try:

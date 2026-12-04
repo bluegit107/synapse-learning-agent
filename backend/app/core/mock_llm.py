@@ -55,6 +55,7 @@ from app.schemas import (
     ConceptExplainGen,
     CourseItemDraft,
     CourseItemsOut,
+    DeckGen,
     ExamStyleGen,
     ExplainSentenceGen,
     GeneratedCardDraft,
@@ -66,9 +67,12 @@ from app.schemas import (
     QuizGenOut,
     SkeletonEdgeOut,
     SkeletonEdgesOut,
+    SlideGen,
+    SlidePointGen,
     StudioGen,
     StudioLineGen,
     StudioSectionGen,
+    TranslateGen,
     WebComposeOut,
 )
 
@@ -361,8 +365,9 @@ def quiz(user: str) -> QuizGenOut:
         if len(set(choices)) < 4:
             choices = [right, f"{title}의 반대 설명", f"{title}와 무관한 정의", f"{title}의 예외"]
             pos = 0
-        items.append(QuizGenItem(explanation=f"원문: {right}", question=f"{title}에 대한 설명으로 옳은 것은?",
-                                 choices=choices, answer_index=pos, ref=ref))
+        rationales = [f"원문과 같다: {c}" if k == pos else f"원문과 다르다 — {right[:60]}" for k, c in enumerate(choices)]
+        items.append(QuizGenItem(explanation=right, question=f"{title}에 대한 설명으로 옳은 것은?",
+                                 choices=choices, answer_index=pos, rationales=rationales, hint=f"{title}의 정의를 떠올려 보자", ref=ref))
     return QuizGenOut(items=items)
 
 
@@ -443,7 +448,28 @@ def studio(user: str) -> StudioGen:
     return StudioGen(title="정리", sections=[StudioSectionGen(heading="핵심", lines=lines[:half]),
                                            StudioSectionGen(heading="더 보기", lines=lines[half:] or lines[:1])])
 
+def deck(user: str) -> DeckGen:
+    """슬라이드 — 근거 조각 첫 문장을 그대로 글머리로(인용 검증을 통과하게). 글머리 장 하나 + 흐름 장 하나(조각이 셋 이상이면)."""
+    blocks = _STUDIO_BLOCK.findall(user)
+    firsts = [((_sentences(_strip_md(body)) or [title])[0][:58], ref) for ref, title, body in blocks]
+    slides = [SlideGen(layout="bullets", heading=blocks[0][1][:20] if blocks else "핵심", icon="lightbulb",
+                       points=[SlidePointGen(text=t, refs=[r]) for t, r in firsts[:2]],
+                       narration=firsts[0][0] if firsts else "", narration_refs=[firsts[0][1]] if firsts else [])]
+    if len(firsts) >= 3:
+        slides.append(SlideGen(layout="flow", heading="흐름", icon="route",
+                               points=[SlidePointGen(text=t, refs=[r]) for t, r in firsts[:3]]))
+    return DeckGen(title="정리", slides=slides)
+
+
+def translate(user: str) -> TranslateGen:
+    """번역 — 옮길 조각을 그대로 '[번역] '을 붙여(네트워크 없이 화면·배선 확인용)."""
+    part = user.split("## 옮길 조각", 1)[-1].split("JSON으로", 1)[0].strip()
+    return TranslateGen(ko=f"[번역] {part[:300]}")
+
+
 _HANDLERS = {
+    "TranslateGen": translate,
+    "DeckGen": deck,
     "ConceptCardsGen": concept_cards,
     "ConceptExplainGen": concept_explain,
     "GeneratedCardDraft": card,

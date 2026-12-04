@@ -73,7 +73,7 @@ export function RecorderPip() {
       onPointerMove={onMove}
       onPointerUp={onUp}
       style={pos ? { left: pos.x, top: pos.y } : { left: 16, bottom: 16 }}
-      className="fixed z-50 flex touch-none select-none items-center gap-2 rounded-full border border-line-strong bg-surface py-1.5 pr-1.5 pl-3 text-meta text-ink shadow-[0_8px_24px_rgb(0_0_0/0.12)]"
+      className="fixed z-50 flex touch-none select-none items-center gap-2 rounded-full bg-surface py-1.5 pr-1.5 pl-3 text-meta text-ink shadow-[0_8px_24px_rgb(0_0_0/0.12)]"
     >
       <span className={cn("size-2.5 rounded-full", ended ? "bg-ink-faint" : "bg-state-weak", recording && "animate-pulse")} aria-hidden />
       {r.status === "error" ? (

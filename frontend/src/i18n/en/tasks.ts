@@ -109,7 +109,7 @@ export const TASKS: Record<string, string> = {
   "이름": "Name",
   "이전 주": "Previous week",
   "이후": "Later",
-  "일정": "Event",
+  "일정": "Schedule",
   "제목": "Title",
   "중요": "Important",
   "지연": "Overdue",
@@ -140,4 +140,5 @@ export const TASKS: Record<string, string> = {
   "다시 열기": "Reopen",
   "주": "Week",
   "할 일 추가": "Add a task",
+  "이 과목에 처리가 끝난 자료가 없습니다.": "No processed materials in this course.",
 };

@@ -19,7 +19,7 @@ from app.agents import planning
 from app.agents._shared import default_llm_provider, llm_call_row
 from app.agents.consent import has_llm_consent
 from app.agents.lecture import quote_in
-from app.agents.usage import ensure_budget
+from app.agents.usage import UsageLimitError, ensure_budget, next_utc_midnight, service_budget_exhausted
 from app.config import get_settings
 from app.core import course_info as rules
 from app.core.dates import resolve as resolve_date
@@ -58,12 +58,13 @@ def extract_recording(db: Session, user_id: UUID, recording_id: UUID, *, llm: LL
                                                           .order_by(TranscriptSegment.seq)) if s.text.strip()]
     if not segs:
         return []
-    ensure_budget(db, user_id)
     by_seq = {s.seq: s for s in db.scalars(select(TranscriptSegment).where(TranscriptSegment.recording_id == r.id))}
     said_on = _said_on(r)
     llm = llm or default_llm_provider("bulk")
     touched: dict[UUID, CourseItem] = {}
     for window in rules.windows(segs):
+        # 창마다 다시 본다 — 긴 녹음은 창이 여럿이라 시작 때 한 번만 보면 도중에 한도를 넘겨도 끝까지 부른다
+        _check_budget(db, user_id)
         items = list(db.scalars(select(CourseItem).where(CourseItem.user_id == user_id, CourseItem.collection_id == r.collection_id)
                                 .order_by(CourseItem.updated_at)))[-rules.MAX_EXISTING:]
         known = [rules.Known(f"C{i}", it.kind, it.title, it.detail) for i, it in enumerate(items, 1)]
@@ -114,6 +115,13 @@ def extract_recording(db: Session, user_id: UUID, recording_id: UUID, *, llm: LL
     return [_out(it) for it in touched.values()]
 
 
+def _check_budget(db: Session, user_id: UUID) -> None:
+    """사용자 한도와 서비스 하루 상한 — 뒤에서 도는 자동 추출은 consented_user를 거치지 않으니 여기서 같이 본다."""
+    ensure_budget(db, user_id)
+    if service_budget_exhausted(db):
+        raise UsageLimitError(next_utc_midnight())
+
+
 def list_items(db: Session, user_id: UUID, collection_id: UUID | None = None, kind: str | None = None) -> list[CourseItemOut]:
     q = select(CourseItem).where(CourseItem.user_id == user_id)
     if collection_id:
@@ -143,6 +151,8 @@ def enqueue(user_id: UUID, recording_id: UUID) -> bool:
                 log.info("course info skipped for %s: no consent", recording_id)
                 return
             extract_recording(db, user_id, recording_id)
+        except UsageLimitError:   # 한도·하루 상한 — 오류가 아니다. 나중에 '다시 뽑기'로 채운다
+            log.info("course info skipped for %s: usage limit", recording_id)
         except Exception:
             log.exception("course info extraction failed for %s", recording_id)
         finally:

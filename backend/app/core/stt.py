@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -41,6 +42,20 @@ def clean_transcript(text: str) -> str:
     if any(core == h or core.replace(" ", "") == h.replace(" ", "") for h in HALLUCINATIONS):
         return ""
     return t
+
+
+_HANGUL = re.compile(r"[가-힣]")
+_LATIN = re.compile(r"[A-Za-z]")
+
+
+def segment_lang(text: str) -> str | None:
+    """전사 조각의 언어(12-03) — 한글·라틴 글자 비율로: ko · en · mixed(한 조각에 섞임) · None(글자 없음).
+    lingua(문서용)는 조각 하나에 언어 하나를 고르지만, 영어 수업 + 한국어 요약처럼 15초 안에 섞이는 수업이 많아 비율로 본다."""
+    h, l = len(_HANGUL.findall(text)), len(_LATIN.findall(text))
+    if h + l < 4:
+        return None
+    r = h / (h + l)
+    return "ko" if r >= 0.7 else "en" if r <= 0.15 else "mixed"
 
 
 class STTProvider(Protocol):

@@ -14,6 +14,7 @@ import re
 import unicodedata
 from dataclasses import dataclass, field
 
+from app.core.guard import DATA_RULE
 from app.core.ontology import redundant_edges
 from app.schemas import SkeletonOut
 
@@ -476,3 +477,6 @@ def relaxed_edges(concepts: list[tuple[str, list[str]]], strict: list[tuple[str,
             add(s, "RELATED_TO", t, f"원자문서 {n_shared}개에 함께 나온다", sorted(found[s] & found[t])[:2])
             added += 1
     return out
+
+# 믿을 수 없는 글 속 지시는 데이터(core/guard, 12-04)
+RELATION_SYSTEM_PROMPT = RELATION_SYSTEM_PROMPT + DATA_RULE

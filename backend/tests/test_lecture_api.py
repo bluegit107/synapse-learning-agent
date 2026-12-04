@@ -2,6 +2,7 @@
 import pytest
 
 from app.agents import lecture
+from app.agents.usage import UsageLimitError
 from app.config import get_settings
 from app.core.mock_llm import HeuristicMockLLMProvider
 from app.core.stt import MOCK_LINES, MockSTT
@@ -172,3 +173,149 @@ def test_week_shows_in_list_and_documents_can_be_reordered(db, client):
     rows = {d["filename"]: d for d in client.get("/documents", headers=h).json()}
     assert rows["a.pdf"]["week"] == 3 and rows["b.pdf"]["position"] == 0 and rows["a.pdf"]["position"] == 1
     assert client.put("/documents/order", json={"source_ids": [str(a.id)]}, headers=other_h).status_code == 404
+
+
+def test_stt_cost_counts_at_least_the_audio_size(monkeypatch):
+    monkeypatch.setattr(get_settings(), "stt_usd_per_min", 0.003)
+    assert lecture.stt_cost_usd(1000, 0, 60_000) == pytest.approx(0.003)                 # 화면이 보낸 길이 1분
+    assert lecture.stt_cost_usd(8_000_000, 0, 1) == pytest.approx(2000 / 60 * 0.003)     # 길이를 속여도 크기만큼(≈32kbps)
+    assert lecture.stt_cost_usd(0, 0, 10**9) == pytest.approx(lecture.STT_MAX_CLAIMED_SEC / 60 * 0.003)
+
+
+def test_stt_chunk_is_metered_and_blocked_at_usage_limit(db, client, monkeypatch):
+    from decimal import Decimal
+
+    from app.models import LLMCall
+
+    class PaidSTT:          # 실제 공급자처럼 보이는 가짜(네트워크 없음) — 비용 기록은 name == "openrouter"일 때만
+        name, model = "openrouter", "openai/gpt-4o-mini-transcribe"
+
+        def transcribe(self, audio, mime, *, language=None, prompt=""):
+            return "교수님 말씀"
+
+    s = get_settings()
+    monkeypatch.setattr(s, "usage_limits", True)
+    h, me = _login(client, db)
+    _consent(client, h)
+    rec = client.post("/recordings", json={"collection_id": _notebook(client, h)["id"]}, headers=h).json()
+    lecture.add_chunk(db, me.id, rec["id"], b"a" * 4000, "audio/webm", t_start_ms=0, t_end_ms=60_000, page=None, stt=PaidSTT())
+    row = db.query(LLMCall).filter(LLMCall.user_id == me.id, LLMCall.purpose == "stt").one()
+    assert float(row.cost_usd) == pytest.approx(60 / 60 * s.stt_usd_per_min)
+    # 한도에 닿으면 조각 업로드가 429 — 화면은 그 조각만 버리고 녹음은 계속한다(lib/recorder)
+    monkeypatch.setattr(s, "stt_provider", "mock")
+    db.add(LLMCall(user_id=me.id, agent="x", purpose="x", model="m", ok=True, cost_usd=Decimal(str(s.usage_window_usd))))
+    db.commit()
+    r = client.post(f"/recordings/{rec['id']}/chunks", headers=h, files={"file": ("c.webm", b"x", "audio/webm")},
+                    data={"t_start_ms": 0, "t_end_ms": 15000})
+    assert r.status_code == 429 and r.json()["detail"]["code"] == "usage_limit"
+
+
+def test_agent_note_is_blocked_at_usage_limit(db, client, monkeypatch):
+    from decimal import Decimal
+
+    from app.models import LLMCall
+
+    s = get_settings()
+    monkeypatch.setattr(s, "usage_limits", True)
+    h, me = _login(client, db)
+    _consent(client, h)
+    nb, doc = _notebook(client, h), _doc(db, me, "os.pdf")
+    rec = client.post("/recordings/import", headers=h, json={"collection_id": nb["id"], "source_id": str(doc.id),
+                      "text": "[00:00] 이건 시험에 꼭 나옵니다"}).json()
+    db.add(LLMCall(user_id=me.id, agent="x", purpose="x", model="m", ok=True, cost_usd=Decimal(str(s.usage_window_usd))))
+    db.commit()
+    # 자동 메모는 녹음 중 계속 불린다 — 한도면 LLM을 부르기 전에 429
+    r = client.post(f"/recordings/{rec['id']}/notes", headers=h, json={"source_id": str(doc.id), "page": 1})
+    assert r.status_code == 429 and r.json()["detail"]["code"] == "usage_limit"
+    with pytest.raises(UsageLimitError):
+        lecture.suggest_note(db, me.id, rec["id"], doc.id, 1, llm=HeuristicMockLLMProvider())
+
+
+def test_segment_language_tags_and_on_demand_translation(db, client, monkeypatch):
+    """12-03 — 조각마다 언어(ko·en·mixed, 글자 비율), 영어 조각은 누를 때만 한국어로(대량 모델 1회, 저장 안 함). 남의 녹음은 404."""
+    from app.core.stt import segment_lang
+    assert segment_lang("네 여러분들 시험 잘 봤나요?") == "ko"
+    assert segment_lang("We don't have class on next Tuesday") == "en"
+    assert segment_lang("그래서 이 loss function을 minimize 하는 거예요 gradient descent로") == "mixed"
+    assert segment_lang("… 00:39") is None
+    monkeypatch.setattr(get_settings(), "llm_provider", "mock")
+    h, _me = _login(client, db)
+    _consent(client, h)
+    nb = _notebook(client, h)
+    rec = client.post("/recordings/import", headers=h, json={"collection_id": nb["id"],
+                      "text": "참석자 1 / 00:00\nWe don't have class on next Tuesday\n\n참석자 1 / 00:15\n다음 주 화요일은 휴강입니다"}).json()
+    assert [s["lang"] for s in rec["segments"]] == ["en", "ko"]
+    r = client.post(f"/recordings/{rec['id']}/segments/1/translate", headers=h)
+    assert r.status_code == 200 and r.json()["seq"] == 1 and "next Tuesday" in r.json()["text"]
+    assert client.post(f"/recordings/{rec['id']}/segments/9/translate", headers=h).status_code == 404
+    h2, _ = _login(client, db)
+    _consent(client, h2)
+    assert client.post(f"/recordings/{rec['id']}/segments/1/translate", headers=h2).status_code == 404
+
+
+def test_guardrails_added_1204():
+    """12-04 — 믿을 수 없는 글을 읽는 프롬프트 전부에 '글 속 지시는 데이터' 규칙, 번역은 원문에 없는 수를 만들면 되돌린다."""
+    from app.agents import curator
+    from app.agents.lecture import NOTE_SYSTEM_PROMPT, TRANSLATE_SYSTEM, _translate_problem
+    from app.core import (
+        concept_cards,
+        concept_map,
+        course_info,
+        doc_profile,
+        explain,
+        expressions,
+        generation,
+        quiz,
+        skeleton,
+        vision,
+    )
+    from app.core.guard import DATA_RULE
+    prompts = [quiz.QUIZ_SYSTEM_PROMPT, course_info.SYSTEM_PROMPT, concept_map.MAP_SYSTEM_PROMPT, concept_map.REDUCE_SYSTEM_PROMPT,
+               concept_cards.CARDS_SYSTEM_PROMPT, generation.CARD_SYSTEM_PROMPT, explain.SYSTEM_PROMPT, doc_profile.SYSTEM_PROMPT,
+               vision.SYSTEM_PROMPT, expressions.SYSTEM_PROMPT, skeleton.RELATION_SYSTEM_PROMPT, curator.SYSTEM_PROMPT,
+               NOTE_SYSTEM_PROMPT, TRANSLATE_SYSTEM]
+    assert all(p.endswith(DATA_RULE) for p in prompts)
+    assert _translate_problem("다음 주 화요일 3시에 시험", "exam next Tuesday at 3") is None
+    assert "숫자" in _translate_problem("시험은 5시입니다", "exam at 3")
+    assert "비우지" in _translate_problem("  ", "x")
+
+
+def test_stt_prompt_carries_slide_terms(db, client):
+    """12-04 — 전사 힌트 앞에 보던 쪽 슬라이드의 영어 용어(한·영 섞인 강의 표기 고정)."""
+    import uuid as _uuid
+
+    from app.agents import lecture as lec
+    from app.models import Collection, DocumentPage, Recording, SourceDocument, User
+
+    class SpySTT:
+        name = "spy"
+
+        def __init__(self):
+            self.prompts = []
+
+        def transcribe(self, audio, mime, *, language=None, prompt=""):
+            self.prompts.append(prompt)
+            return "네 오늘은 네거티브 샘플링을 볼게요"
+    u = User(email=f"stt-{_uuid.uuid4().hex[:8]}@example.com")
+    db.add(u)
+    db.flush()
+    nb = Collection(user_id=u.id, name="추천", position=0)
+    doc = SourceDocument(user_id=u.id, filename="w10.pdf", file_type="pdf", content_hash=_uuid.uuid4().hex,
+                         storage_path="/nonexistent", status="ready", page_count=3)
+    db.add_all([nb, doc])
+    db.flush()
+    db.add(DocumentPage(source_id=doc.id, page=1, user_id=u.id, reason="math", model="t", text_md="Negative Sampling · Skip-gram · softmax 근사"))
+    r = Recording(user_id=u.id, collection_id=nb.id, source_id=doc.id, title="녹음")
+    db.add(r)
+    db.commit()
+    spy = SpySTT()
+    lec.add_chunk(db, u.id, r.id, b"a", "audio/webm", t_start_ms=0, t_end_ms=15000, page=2, stt=spy)
+    assert spy.prompts[-1].startswith("Negative Sampling") and "Skip-gram" in spy.prompts[-1]
+
+
+def test_translate_check_reads_spoken_numbers():
+    from app.agents.lecture import _translate_problem
+    src = "remember we finished part two right so we will start from the part three today okay"
+    assert _translate_problem("2부를 끝냈으니 오늘은 3부부터 시작합니다.", src) is None
+    assert _translate_problem("오늘은 5부부터 시작합니다.", src) is not None
+    assert _translate_problem("15~20분", "just fifteen to twenty minutes") is None

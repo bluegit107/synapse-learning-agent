@@ -131,3 +131,14 @@ def test_document_list_counts_concepts_without_progress_record(db, client):
     db.commit()
     [row] = [x for x in client.get("/documents", headers=h).json() if x["id"] == str(d.id)]
     assert row["progress"]["concepts"] == 3
+
+
+def test_notebook_icon_set_and_reset(db, client):
+    """노트북 아이콘(0040) — 고르면 저장, ""면 자동(None)으로, 아이콘 이름 꼴이 아니면 422."""
+    h, _me = _login(client, db)
+    nb = client.post("/collections", json={"name": "운영체제"}, headers=h).json()
+    assert nb["icon"] is None
+    assert client.patch(f"/collections/{nb['id']}", json={"icon": "cpu"}, headers=h).json()["icon"] == "cpu"
+    assert client.get("/collections", headers=h).json()[0]["icon"] == "cpu"
+    assert client.patch(f"/collections/{nb['id']}", json={"icon": "<svg>"}, headers=h).status_code == 422
+    assert client.patch(f"/collections/{nb['id']}", json={"icon": ""}, headers=h).json()["icon"] is None

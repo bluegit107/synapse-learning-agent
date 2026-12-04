@@ -1,9 +1,11 @@
-"""답변 생성·문제 생성 프롬프트. 스키마는 schemas.py의 AnswerOut/GeneratedCardOut.
+"""문제(카드) 생성 프롬프트. 스키마는 schemas.py의 GeneratedCardDraft/GeneratedCardOut.
 
 검증(citation.verify)은 이 모듈이 하지 않는다 — 여기는 프롬프트 조립까지만, 검증은 항상
-core/citation.py의 결정적 코드가 한다. LLM 호출 자체는 agents/qa.py가 core/llm.py로 한다.
+core/citation.py의 결정적 코드가 한다. LLM 호출 자체는 agents/cards.py가 core/llm.py로 한다.
 """
 from __future__ import annotations
+
+from app.core.guard import DATA_RULE
 
 CARD_SYSTEM_PROMPT = """당신은 학습 카드를 만드는 도구입니다. 규칙:
 
@@ -70,3 +72,6 @@ def card_type_for(order_in_source: int) -> str:
     """원자문서 순서로 객관식/단답형을 번갈아 정한다(결정적). LLM에 맡기면 거의 전부 recall을 골랐다(실측 450/450).
     기능 태그가 없는 원자문서(이전 결과)에만 쓴다."""
     return "mcq" if order_in_source % 2 == 0 else "recall"
+
+# 믿을 수 없는 글 속 지시는 데이터(core/guard, 12-04)
+CARD_SYSTEM_PROMPT = CARD_SYSTEM_PROMPT + DATA_RULE

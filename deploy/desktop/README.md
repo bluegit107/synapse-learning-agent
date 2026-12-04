@@ -20,7 +20,7 @@
 5. 내 이용 코드 발급(원문은 이때 한 번만 보인다):
    ```
    cd ~/Projects/synapse/backend && set -a && source ../deploy/desktop/desktop.env && set +a \
-     && .venv/bin/python devtools/access_codes.py create --note "사용자 피드백" --uses 1
+     && .venv/bin/python devtools/access_codes.py create --note "관리자" --uses 1
    ```
    태블릿에서 터널 주소 → 가입(이메일·비밀번호·코드) → AI 처리 동의.
 
@@ -44,7 +44,7 @@
 | `TRUST_PROXY_HEADERS` | true | 터널 뒤 실제 접속 주소로 가입 상한을 센다 |
 | `GLOBAL_DAILY_USD` | 10 | 하루 전체 LLM 비용 상한. 닿으면 새 처리·질문·실시간 전사 429(열람·복습·필기는 됨) |
 | `NEXT_PUBLIC_OPERATOR_CONTACT` | (비움) | 개인정보 처리 안내의 문의처. 바꾸면 프론트를 다시 빌드한다(켤 때 자동) |
-| `ADMIN_EMAILS` | (비움) | 관리 화면(설정 › 관리, `/admin`)을 열 사용자 피드백 이메일. 읽기 전용 — 사용자·코드·비용·실패 현황, 이메일은 가림 |
+| `ADMIN_EMAILS` | (비움) | 관리 화면(설정 › 관리, `/admin`)을 열 관리자 이메일. 읽기 전용 — 사용자·코드·비용·실패 현황, 이메일은 가림 |
 | `INGEST_COST_CAP_USD` | 1.0 | 문서 하나 처리 상한 — 넘으면 확인을 기다린다 |
 | `STT_PROVIDER` | openrouter | 수업 녹음 실시간 전사 |
 | `TUNNEL` | cloudflared / tailscale / none | 아래 |

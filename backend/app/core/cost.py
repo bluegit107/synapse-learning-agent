@@ -12,7 +12,8 @@ from dataclasses import dataclass, field
 
 # USD / 1M 토큰 (입력, 출력). OpenRouter 표시가 기준 — 바뀔 수 있어 설정(LLM_PRICES_JSON)으로 덮어쓸 수 있다.
 DEFAULT_PRICES: dict[str, tuple[float, float]] = {
-    "google/gemini-2.5-flash": (0.30, 2.50),
+    "google/gemini-2.5-flash": (0.30, 2.50),        # 2026-12-02 OpenRouter에서 내려감 — 옛 기록 단가로 남긴다
+    "google/gemini-3-flash-preview": (0.50, 3.00),
     "anthropic/claude-sonnet-4.5": (3.0, 15.0),
     "anthropic/claude-haiku-4.5": (1.0, 5.0),     # 개념 지도 모델 A/B 후보(11-28) — Anthropic 공시 단가
     "bge-m3": (0.01, 0.0),

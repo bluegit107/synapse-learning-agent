@@ -335,7 +335,7 @@ export function LearningMap({ sourceId, selectedId, onPickConcept, onOpenSource,
                 const sk = l.source.data.kind;
                 const sx = s.left + (sk === "root" ? 150 : sk === "group" ? GROUP_W : NODE_W) - 6;
                 const mx = d.left - 18;
-                // 직각만(곡선 없음, 2026-11-01 사용자 피드백: 곡선이 섞이면 알아보기 힘들다)
+                // 직각만(곡선 없음, 2026-11-01 관리자: 곡선이 섞이면 알아보기 힘들다)
                 const path = d.top === s.top ? `M${sx},${s.top}H${d.left}` : `M${sx},${s.top}H${mx}V${d.top}H${d.left}`;
                 return <path key={`${l.source.data.id}-${l.target.data.id}`} d={path} />;
               })}

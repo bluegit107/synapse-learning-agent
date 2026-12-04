@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.agents._shared import default_llm_provider
 from app.agents.metrics import recompute_node_metrics
+from app.core.guard import DATA_RULE
 from app.core.llm import LLMProvider, StructuredOutputError
 from app.db import SessionLocal
 from app.models import ConceptCandidate, Entity, Mention, MergeSuggestion, Relation
@@ -206,3 +207,6 @@ def bulk_approve(db: Session, suggestion_ids: list[UUID], user_id: UUID) -> dict
         recompute_node_metrics(db, user_id)
         db.commit()
     return {"approved": approved, "skipped": skipped}
+
+# 믿을 수 없는 글 속 지시는 데이터(core/guard, 12-04)
+SYSTEM_PROMPT = SYSTEM_PROMPT + DATA_RULE

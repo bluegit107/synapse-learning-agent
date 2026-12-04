@@ -168,35 +168,67 @@ def register(req: RegisterRequest, request: Request, response: Response, db: Ses
     return _issue(db, response, user, None, user_agent)
 
 
-# 로그인 실패 제한(프로세스 메모리) — 이메일 기준 15분에 8번. 공개 시연 터널 뒤에서는 모든 요청이 같은 IP(127.0.0.1)로 보여
-# IP로는 구분할 수 없다. 의 login_attempts 테이블(영구 기록)은 아직 — 이건 그 전의 최소 방어다(코드 리뷰 2026-10-12)
+# 로그인 실패 제한(프로세스 메모리) — 이메일 기준 15분에 8번, 주소(client_ip) 기준 15분에 40번.
+# 이메일 기준만 있으면 한 주소가 이메일을 바꿔 가며 끝없이 맞춰 본다. 공개 시연 터널 뒤에서는 모든 요청이 같은 IP(127.0.0.1)로
+# 보여 주소 기준이 모두에게 걸리므로 넉넉히 둔다(TRUST_PROXY_HEADERS면 실제 주소). 의 login_attempts 테이블(영구 기록)은
+# 아직 — 이건 그 전의 최소 방어다(코드 리뷰 2026-10-12). 키가 끝없이 늘지 않게 _FAIL_MAX_KEYS에서 지난 기록을 버린다.
 _FAIL_WINDOW = timedelta(minutes=15)
 _FAIL_LIMIT = 8
+_FAIL_LIMIT_IP = 40
+_FAIL_MAX_KEYS = 10_000
 _fails: dict[str, list[datetime]] = {}
 _fails_lock = threading.Lock()
 _dummy_hash: str | None = None
 
 
-def _recent_fails(email: str, now: datetime) -> list[datetime]:
-    with _fails_lock:
-        recent = [t for t in _fails.get(email, []) if now - t < _FAIL_WINDOW]
-        _fails[email] = recent
-        return recent
+def _fail_keys(email: str, ip: str) -> list[tuple[str, int]]:
+    # 주소가 루프백이면(터널·프록시 뒤인데 TRUST_PROXY_HEADERS가 꺼져 모두 127.0.0.1로 보일 때) 주소 기준은 뺀다 —
+    # 남이 40번 틀리면 모든 사용자가 잠기는 길이 된다(커밋 전 검토 11-30). 이메일 기준은 그대로.
+    keys = [(f"e:{email}", _FAIL_LIMIT)]
+    if ip not in ("127.0.0.1", "::1", "localhost", "unknown", ""):
+        keys.append((f"ip:{ip}", _FAIL_LIMIT_IP))
+    return keys
 
 
-def _record_fail(email: str, now: datetime) -> None:
+def _too_many_fails(keys: list[tuple[str, int]], now: datetime) -> bool:
     with _fails_lock:
-        _fails.setdefault(email, []).append(now)
+        blocked = False
+        for key, limit in keys:
+            recent = [t for t in _fails.get(key, []) if now - t < _FAIL_WINDOW]
+            if recent:
+                _fails[key] = recent
+            else:
+                _fails.pop(key, None)
+            blocked = blocked or len(recent) >= limit
+        return blocked
+
+
+def _prune_fails(now: datetime) -> None:
+    """_fails_lock 안에서 부른다. 창이 지난 키를 버리고, 그래도 꽉 찼으면 가장 오래전에 실패한 절반을 버린다."""
+    for key in [k for k, ts in _fails.items() if not ts or now - ts[-1] >= _FAIL_WINDOW]:
+        del _fails[key]
+    if len(_fails) >= _FAIL_MAX_KEYS:
+        for key in sorted(_fails, key=lambda k: _fails[k][-1])[: len(_fails) // 2]:
+            del _fails[key]
+
+
+def _record_fail(keys: list[tuple[str, int]], now: datetime) -> None:
+    with _fails_lock:
+        if len(_fails) >= _FAIL_MAX_KEYS:
+            _prune_fails(now)
+        for key, limit in keys:
+            _fails[key] = [*_fails.get(key, []), now][-limit:]   # 상한만큼만 알면 된다
 
 
 @router.post("/login", response_model=TokenResponse)
-def login(req: LoginRequest, response: Response, db: Session = Depends(get_db),
+def login(req: LoginRequest, request: Request, response: Response, db: Session = Depends(get_db),
           user_agent: str = Header(default="")) -> TokenResponse:
     global _dummy_hash
     if not get_settings().password_auth_enabled():
         raise PASSWORD_DISABLED
     email, now = req.email.lower(), datetime.now(UTC)
-    if len(_recent_fails(email, now)) >= _FAIL_LIMIT:
+    keys = _fail_keys(email, client_ip(request))
+    if _too_many_fails(keys, now):   # 이메일·주소 어느 쪽이든 같은 메시지 — 무엇에 걸렸는지 드러내지 않는다
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "로그인 시도가 너무 많습니다. 잠시 후 다시 시도해 주세요")
     user = db.scalar(select(User).where(User.email == email))
     # 비밀번호 없는 외부 인증 계정(password_hash NULL)은 비밀번호로 들어올 수 없다.
@@ -204,10 +236,10 @@ def login(req: LoginRequest, response: Response, db: Session = Depends(get_db),
     if user is None or not user.password_hash:
         _dummy_hash = _dummy_hash or hash_password(uuid.uuid4().hex)
         verify_password(req.password, _dummy_hash)
-        _record_fail(email, now)
+        _record_fail(keys, now)
         raise INVALID
     if not user.is_active or not verify_password(req.password, user.password_hash):
-        _record_fail(email, now)
+        _record_fail(keys, now)
         raise INVALID
     if needs_rehash(user.password_hash):
         user.password_hash = hash_password(req.password)  # 파라미터 상향 시 자동 업그레이드

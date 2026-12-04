@@ -37,7 +37,7 @@ def create_collection(req: CollectionIn, db: Session = Depends(get_db), user: Us
 def update_collection(collection_id: UUID, req: CollectionPatch, db: Session = Depends(get_db),
                       user: User = Depends(current_user)) -> CollectionOut:
     try:
-        return collections.update(db, user.id, collection_id, name=req.name, position=req.position)
+        return collections.update(db, user.id, collection_id, name=req.name, position=req.position, icon=req.icon)
     except LookupError:
         raise _not_found() from None
 

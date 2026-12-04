@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from uuid import UUID
 
 from app.core.concept_map import LANG_NAMES
+from app.core.guard import DATA_RULE
 from app.schemas import ConceptCardsGen
 
 CARDS_FOR = {"core": 2, "support": 1}
@@ -145,3 +146,6 @@ def normalize_card(k):
     if k.type == "mcq" and len(distractors) >= 3:
         return k.model_copy(update={"distractors": distractors[:3]})
     return k.model_copy(update={"type": "recall" if k.type == "mcq" else k.type, "distractors": None})
+
+# 믿을 수 없는 글 속 지시는 데이터(core/guard, 12-04)
+CARDS_SYSTEM_PROMPT = CARDS_SYSTEM_PROMPT + DATA_RULE

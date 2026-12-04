@@ -173,3 +173,48 @@ def scoped_session(db: Session, user_id: UUID, req: ScopedSessionIn) -> ReviewSe
     return ReviewSessionOut(session_id=uuid.uuid4(), source="scoped",
                             card_ids=cohort.session_card_order(snaps)[: req.limit])
 
+
+
+# Anki 내보내기(11-30, 스튜디오 비교 품질) — 노트북 카드를 .apkg 덱 하나로. genanki(MIT).
+# 수식 $…$·$$…$$는 Anki MathJax 표기 \(…\)·\[…\]로 바꾸고, 뒷면에 근거(자료·쪽)를 붙인다. 객관식은 앞면에 보기를 같이 둔다.
+_ANKI_MODEL_ID = 1_730_000_301   # 바꾸면 이미 가져간 덱과 노트 유형이 갈라진다 — 고정
+
+
+def _anki_math(s: str) -> str:
+    import re
+    s = re.sub(r"\$\$([^$]+?)\$\$", r"\\[\1\\]", s)
+    return re.sub(r"\$([^$\n]+?)\$", r"\\(\1\\)", s)
+
+
+def to_apkg(db: Session, user_id: UUID, collection_id: UUID) -> tuple[str, bytes, int]:
+    """(덱 이름, .apkg 바이트, 카드 수). 남의 노트북이면 LookupError."""
+    import html
+    import tempfile
+    from pathlib import Path
+
+    import genanki
+
+    from app.models import Collection
+    col = db.get(Collection, collection_id)
+    if col is None or col.user_id != user_id:
+        raise LookupError
+    model = genanki.Model(_ANKI_MODEL_ID, "Synapse", fields=[{"name": "Front"}, {"name": "Back"}, {"name": "Source"}],
+                          templates=[{"name": "Card", "qfmt": "{{Front}}",
+                                      "afmt": "{{FrontSide}}<hr id=answer>{{Back}}<div style='margin-top:12px;font-size:12px;color:#888'>{{Source}}</div>"}])
+    deck = genanki.Deck(collection_id.int % (1 << 31), f"Synapse::{col.name}")
+    rows = db.execute(_scoped(select(Card, SourceDocument.filename, AtomicDocument.page_start), user_id,
+                              source_id=None, collection_id=collection_id, entity_ids=None)
+                      .order_by(SourceDocument.created_at, AtomicDocument.order_in_source, Card.created_at)).all()
+    esc = lambda s: _anki_math(html.escape(s or ""))
+    for card, filename, page in rows:
+        front = esc(card.question)
+        if card.card_type == "mcq":
+            opts = sorted({card.answer, *map(str, card.distractors or [])})   # 정답 자리가 드러나지 않게 가나다순
+            front += "<ol>" + "".join(f"<li>{esc(o)}</li>" for o in opts) + "</ol>"
+        src = esc(filename) + (f" · p.{page}" if page else "")
+        deck.add_note(genanki.Note(model=model, fields=[front, esc(card.answer), src], guid=genanki.guid_for(str(card.id)),
+                                   tags=["synapse", card.card_type]))
+    with tempfile.TemporaryDirectory() as d:
+        path = Path(d) / "deck.apkg"
+        genanki.Package(deck).write_to_file(path)
+        return col.name, path.read_bytes(), len(rows)

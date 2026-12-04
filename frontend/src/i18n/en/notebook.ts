@@ -438,4 +438,12 @@ export const NOTEBOOK: Record<string, string> = {
   "식·유도·계산이나 알고리즘·코드의 단계를 따라가 적용하는 자료 — 수학·물리·시스템 프로그래밍": "Material where you follow and apply the steps of formulas, derivations, calculations, algorithms or code \u2014 math, physics, systems programming",
   "용어·구조·분류·연대를 정확히 기억하는 자료 — 해부·약리·역사": "Material where you must remember terms, structures, classifications and dates exactly \u2014 anatomy, pharmacology, history",
   "표현과 어휘를 외워 꺼내 쓰는 자료 — 외국어": "Material where you memorize expressions and vocabulary to use them \u2014 foreign languages",
+  "쪽 따라가기 — 교수님이 말하는 쪽을 말 내용으로 찾아 알려 줌(한 자료로 수업할 때만 켜세요)": "Follow page — finds the slide the professor is talking about (turn on only for single-document lectures)",
+  "쪽 따라가기": "Follow page",
+  "영어 {n}": "English {n}",
+  "한국어 {n}": "Korean {n}",
+  "섞임": "Mixed",
+  "한국어로": "In Korean",
+  "옮기는 중...": "Translating...",
+  "옮기지 못했어요.": "Couldn't translate.",
 };

@@ -55,7 +55,8 @@ def default_llm_provider(role: Role = "bulk") -> LLMProvider:
         )
     if s.llm_provider == "openrouter":
         return build_llm_provider("openrouter", api_key=s.openrouter_api_key, model=model,
-                                  reasoning_effort=getattr(s, f"llm_reasoning_{role}"))
+                                  reasoning_effort=getattr(s, f"llm_reasoning_{role}"),
+                                  referer=s.openrouter_referer, title=s.openrouter_title)   # 비우면 순위표에 앱을 안 보낸다
     if s.llm_provider == "ollama_local":
         return build_llm_provider("ollama_local", model=s.local_llm_model, base_url=s.ollama_base_url)
     # mock: 캔드 응답이 없으면 원문에서 규칙 기반으로 응답한다 — 키 없이 서버를 띄워 E2E로
@@ -90,6 +91,18 @@ def default_ocr_provider() -> OCRProvider:
     return build_ocr_provider(get_settings().ocr_provider)
 
 
+def default_tts_provider():
+    """auto는 LLM이 이미 OpenRouter(클라우드)이고 키가 있을 때만 OpenRouter — 로컬 설정에 외부 전송을 새로 만들지 않는다."""
+    from app.core.tts import build_tts_provider
+    s = get_settings()
+    kind = s.tts_provider
+    if kind == "auto":
+        kind = "openrouter" if s.llm_provider == "openrouter" and s.openrouter_api_key else "none"
+    if kind == "openrouter":
+        return build_tts_provider("openrouter", api_key=s.openrouter_api_key, model=s.tts_model)
+    return build_tts_provider(kind)
+
+
 def default_stt_provider() -> STTProvider:
     s = get_settings()
     if s.stt_provider == "openrouter":
@@ -103,18 +116,19 @@ def llm_call_row(
     *, user_id: UUID | None, agent: str, purpose: str, model: str,
     prompt_tokens: int | None = None, completion_tokens: int | None = None, usage=None,
     latency_ms: int | None = None, attempts: int = 1, ok: bool = True, error: str | None = None,
-    source_id: UUID | None = None, run_id: UUID | None = None,
+    source_id: UUID | None = None, run_id: UUID | None = None, cost_usd: float | None = None,
 ) -> LLMCall:
     """llm_calls 한 행. cost_usd는 기록 시점 단가(Settings.llm_prices — 로컬 서버로 가는 역할은 0원)로 계산한다.
-    토큰을 모르면(실패·재랭커·웹 검색) 비용도 비운다 — 0으로 적으면 '공짜였다'로 읽힌다.
+    토큰을 모르면(실패·웹 검색) 비용도 비운다 — 0으로 적으면 '공짜였다'로 읽힌다.
+    토큰 단가가 아닌 호출(STT — 분 단가)은 cost_usd를 직접 넘긴다.
     usage(core.llm.Usage)를 넘기면 토큰 네 가지(입력·출력·사고·캐시 읽기)를 거기서 읽는다."""
     reasoning = cached = None
     if usage is not None:
         prompt_tokens, completion_tokens = usage.prompt_tokens, usage.completion_tokens
         reasoning = getattr(usage, "reasoning_tokens", 0) or None
         cached = getattr(usage, "cached_tokens", 0) or None   # 관찰용 — 비용은 정가 그대로
-    cost = None
-    if prompt_tokens is not None or completion_tokens is not None:
+    cost = round(cost_usd, 6) if cost_usd is not None else None
+    if cost is None and (prompt_tokens is not None or completion_tokens is not None):
         cost = round(call_cost((prompt_tokens or 0, completion_tokens or 0), model, get_settings().llm_prices()), 6)
     return LLMCall(
         user_id=user_id, agent=agent, purpose=purpose, model=model, prompt_tokens=prompt_tokens,
@@ -171,7 +185,7 @@ def observed_embedding_provider(
 ) -> EmbeddingProvider:
     """embedder.embed() 호출마다 llm_calls에 한 행씩 남기는 래퍼로 감싼다.
 
-    호출부(ingestion/qa)가 이미 고른 embedder(기본 또는 테스트 주입 Fake)를 그대로 감싸므로,
+    호출부(ingestion·lecture 등)가 이미 고른 embedder(기본 또는 테스트 주입 Fake)를 그대로 감싸므로,
     프로바이더 선택 로직과는 독립적이다.
     """
     return _ObservedEmbedding(inner=embedder, db=db, user_id=user_id, agent=agent, source_id=source_id, run_id=run_id)

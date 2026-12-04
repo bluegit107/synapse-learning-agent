@@ -24,9 +24,8 @@ services:
       db: {condition: service_healthy}
     environment:
       DATABASE_URL: postgresql+psycopg://synapse:synapse@db:5432/synapse
-      # 컨테이너에서 호스트의 Ollama/llama.cpp를 부른다.
+      # 컨테이너에서 호스트의 Ollama를 부른다. (LLAMACPP_BASE_URL은 설정에 없는 키라 뺐다 — 로컬 서버는 LLM_BASE_URL_*로 준다)
       OLLAMA_BASE_URL: http://host.docker.internal:11434
-      LLAMACPP_BASE_URL: http://host.docker.internal:8081
     env_file: [.env]
     ports: ["8000:8000"]
     volumes:

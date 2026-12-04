@@ -61,7 +61,7 @@ done
 [ -d "$ROOT/frontend/node_modules" ] || { echo "▶ 프론트 의존성 설치(최초 1회)"; (cd "$ROOT/frontend" && npm ci --no-audit --no-fund); }
 echo "▶ DB(:5433)"
 docker compose -f "$ROOT/docker-compose.yml" up -d db >/dev/null
-for _ in $(seq 1 30); do docker compose -f "$ROOT/docker-compose.yml" exec -T db pg_isready -U synapse >/dev/null 2>&1 && break; sleep 1; done
+for _ in $(seq 1 30); do docker compose -f "$ROOT/docker-compose.yml" exec -T db pg_isready -U synapse </dev/null >/dev/null 2>&1 && break; sleep 1; done
 # 컨테이너 이름(synapse-db-1)은 저장소 폴더 이름을 따른다 — 다른 이름으로 받은 노트북에서도 되게 compose로 부른다
 PSQL="docker compose -f $ROOT/docker-compose.yml exec -T db psql -U synapse -d postgres"
 if [ "$RESET" = 1 ]; then

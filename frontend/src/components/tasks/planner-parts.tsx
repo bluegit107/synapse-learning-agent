@@ -116,7 +116,7 @@ export function WeekView({ tasks, milestones, today, onOpen, onToggleDone, onAdd
           <button type="button" onClick={() => setStart(weekStart(today))} className="ml-1 rounded-md px-2 py-1 text-meta text-ink-muted hover:bg-sunken">{t("오늘")}</button>
         )}
       </div>
-      <div className="grid grid-cols-7 overflow-hidden rounded-[14px] border border-line bg-surface max-md:grid-cols-1">
+      <div className="grid grid-cols-7 overflow-hidden rounded-[20px] bg-surface max-md:grid-cols-1">
         {days.map((d, i) => {
           const ms = milestones.filter((m) => m.date === d);
           const ts = tasks.filter((x) => x.due_date === d).sort((a, b) => Number(a.status === "done") - Number(b.status === "done"));

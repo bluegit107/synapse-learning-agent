@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, time
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -17,7 +17,16 @@ from app.agents import doc_map, graph_view, reviews
 from app.core import cohort as cohort_core
 from app.core import exam_plan, planning
 from app.core.fsrs_service import CardState, retrievability
-from app.models import AtomicDocument, Card, Entity, Milestone, PlanSuggestion, SourceDocument, Task
+from app.models import (
+    AtomicDocument,
+    Card,
+    Collection,
+    Entity,
+    Milestone,
+    PlanSuggestion,
+    SourceDocument,
+    Task,
+)
 from app.schemas import (
     ForecastDayOut,
     LearningAssistOut,
@@ -59,8 +68,9 @@ def local_today(tz: str) -> tuple[date, str]:
 
 # --- 할 일 ------------------------------------------------------------------------------------------
 
-def _check_links(db: Session, user_id: UUID, milestone_id, source_id, entity_id) -> None:
-    for model, value in ((Milestone, milestone_id), (SourceDocument, source_id), (Entity, entity_id)):
+def _check_links(db: Session, user_id: UUID, milestone_id, source_id, entity_id, collection_id=None) -> None:
+    for model, value in ((Milestone, milestone_id), (SourceDocument, source_id), (Entity, entity_id),
+                         (Collection, collection_id)):
         if value is None:
             continue
         row = db.get(model, value)
@@ -87,7 +97,7 @@ def _task_out(db: Session, t: Task, *, states: dict[UUID, str] | None = None, sp
         id=t.id, title=t.title, notes=t.notes, status=t.status, priority=t.priority, start_date=t.start_date,
         due_date=t.due_date, due_time=t.due_time, position=t.position, tags=list(t.tags or []),
         checklist=list(t.checklist or []), recurrence=t.recurrence, milestone_id=t.milestone_id,
-        source=source, entity=entity, completed_at=t.completed_at, created_at=t.created_at, spawned_id=spawned,
+        collection_id=t.collection_id, source=source, entity=entity, completed_at=t.completed_at, created_at=t.created_at, spawned_id=spawned,
         origin=t.origin or "user",
     )
 
@@ -107,13 +117,14 @@ def list_tasks(db: Session, user_id: UUID) -> list[TaskOut]:
 
 
 def create_task(db: Session, user_id: UUID, req: TaskIn) -> TaskOut:
-    _check_links(db, user_id, req.milestone_id, req.source_id, req.entity_id)
+    _check_links(db, user_id, req.milestone_id, req.source_id, req.entity_id, req.collection_id)
     t = Task(
         user_id=user_id, title=req.title.strip(), notes=req.notes, status=req.status, priority=req.priority,
         start_date=req.start_date, due_date=req.due_date, due_time=req.due_time,
         position=_bottom_position(db, user_id, req.status), tags=_clean_tags(req.tags),
         checklist=[c.model_dump() for c in req.checklist], recurrence=req.recurrence,
         milestone_id=req.milestone_id, source_id=req.source_id, entity_id=req.entity_id,
+        collection_id=req.collection_id or _milestone_course(db, req.milestone_id),
         completed_at=datetime.now(UTC) if req.status == "done" else None,
     )
     db.add(t)
@@ -145,10 +156,11 @@ def update_task(db: Session, user_id: UUID, task_id: UUID, req: TaskPatch) -> Ta
         req.milestone_id if "milestone_id" in fields else None,
         req.source_id if "source_id" in fields else None,
         req.entity_id if "entity_id" in fields else None,
+        req.collection_id if "collection_id" in fields else None,
     )
     was_done = t.status == "done"
     for name in ("title", "notes", "priority", "start_date", "due_date", "due_time", "recurrence",
-                 "milestone_id", "source_id", "entity_id"):
+                 "milestone_id", "source_id", "entity_id", "collection_id"):
         if name in fields:
             value = getattr(req, name)
             if name == "title" and value is None:
@@ -189,7 +201,7 @@ def _spawn_next(db: Session, t: Task) -> UUID | None:
         start_date=t.start_date + shift if t.start_date else None, due_date=nxt_due, due_time=t.due_time,
         position=_bottom_position(db, t.user_id, "todo"), tags=list(t.tags or []),
         checklist=[{**c, "done": False} for c in (t.checklist or [])], recurrence=t.recurrence,
-        milestone_id=t.milestone_id, source_id=t.source_id, entity_id=t.entity_id,
+        milestone_id=t.milestone_id, source_id=t.source_id, entity_id=t.entity_id, collection_id=t.collection_id,
     )
     db.add(nxt)
     db.flush()
@@ -203,6 +215,10 @@ def delete_task(db: Session, user_id: UUID, task_id: UUID) -> None:
 
 # --- 마일스톤 ---------------------------------------------------------------------------------------
 
+def _hhmm(value: str | None) -> time | None:
+    return time.fromisoformat(value) if value else None
+
+
 def _owned_sources(db: Session, user_id: UUID, ids: list[UUID]) -> list[UUID]:
     if not ids:
         return []
@@ -212,10 +228,29 @@ def _owned_sources(db: Session, user_id: UUID, ids: list[UUID]) -> list[UUID]:
     return list(dict.fromkeys(ids))
 
 
+def _milestone_course(db: Session, milestone_id: UUID | None) -> UUID | None:
+    """마일스톤에 거는 할 일은 과목을 따로 안 골라도 그 마일스톤의 과목을 따른다(과목별 묶음에서 빠지지 않게)."""
+    if milestone_id is None:
+        return None
+    m = db.get(Milestone, milestone_id)
+    return m.collection_id if m else None
+
+
+def _owned_collection(db: Session, user_id: UUID, collection_id: UUID | None) -> UUID | None:
+    if collection_id is None:
+        return None
+    col = db.get(Collection, collection_id)
+    if col is None or col.user_id != user_id:
+        raise BadLink("collections not found")
+    return col.id
+
+
 def _milestone_out(m: Milestone, counts: dict[UUID, tuple[int, int]]) -> MilestoneOut:
     total, done = counts.get(m.id, (0, 0))
-    return MilestoneOut(id=m.id, title=m.title, kind=m.kind, date=m.date, notes=m.notes,
-                        source_ids=list(m.source_ids or []), task_total=total, task_done=done)
+    return MilestoneOut(id=m.id, title=m.title, kind=m.kind, date=m.date,
+                        start_time=m.start_time.strftime("%H:%M") if m.start_time else None, notes=m.notes,
+                        source_ids=list(m.source_ids or []), collection_id=m.collection_id,
+                        task_total=total, task_done=done)
 
 
 def _task_counts(db: Session, user_id: UUID) -> dict[UUID, tuple[int, int]]:
@@ -234,7 +269,8 @@ def list_milestones(db: Session, user_id: UUID) -> list[MilestoneOut]:
 
 def create_milestone(db: Session, user_id: UUID, req: MilestoneIn) -> MilestoneOut:
     m = Milestone(user_id=user_id, title=req.title.strip(), kind=req.kind, date=req.date, notes=req.notes,
-                  source_ids=_owned_sources(db, user_id, req.source_ids))
+                  start_time=_hhmm(req.start_time), source_ids=_owned_sources(db, user_id, req.source_ids),
+                  collection_id=_owned_collection(db, user_id, req.collection_id))
     db.add(m)
     db.flush()
     return _milestone_out(m, {})
@@ -260,6 +296,10 @@ def update_milestone(db: Session, user_id: UUID, milestone_id: UUID, req: Milest
         m.notes = req.notes
     if "source_ids" in fields:
         m.source_ids = _owned_sources(db, user_id, req.source_ids or [])
+    if "start_time" in fields:
+        m.start_time = _hhmm(req.start_time)
+    if "collection_id" in fields:
+        m.collection_id = _owned_collection(db, user_id, req.collection_id)
     db.flush()
     return _milestone_out(m, _task_counts(db, user_id))
 

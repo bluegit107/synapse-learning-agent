@@ -101,3 +101,15 @@ def session_from_cohort(
 def session_from_isolated(db: Session = Depends(get_db), user: User = Depends(current_user)) -> ReviewSessionOut:
     """고립 개념들로 세션 구성."""
     return reviews.session_from_isolated(db, user.id)
+
+
+@router.get("/export/anki")
+def export_anki(collection: UUID, db: Session = Depends(get_db), user: User = Depends(current_user)) -> Response:
+    """노트북 카드를 Anki 덱(.apkg)으로(11-30 스튜디오 비교 품질) — 근거 쪽은 뒷면에."""
+    from urllib.parse import quote
+    try:
+        name, data, n = review_hub.to_apkg(db, user.id, collection)
+    except LookupError:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "notebook not found") from None
+    return Response(data, media_type="application/apkg",
+                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}.apkg", "X-Card-Count": str(n)})

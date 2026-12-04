@@ -1,13 +1,14 @@
 "use client";
 
-// 할 일 — 배치 3차(2026-10-02 사용자 피드백: "시선이 상하로만 반복된다, 좌우·상하로 섹션을 나누고 흐름 좋게").
+// 할 일 — 배치 3차(2026-10-02 관리자: "시선이 상하로만 반복된다, 좌우·상하로 섹션을 나누고 흐름 좋게").
 //   왼쪽 칸: 모아 보기(전체·오늘·중요·메모)·마일스톤 목록·태그  ← 무엇을 볼지
 //   가운데 위: 얇은 도구줄(보기 전환·찾기·학습 보조 토글) + 한 줄 추가 칸  ← 무엇을 할지
 //   가운데: 고른 보기(보드는 칸마다 따로 스크롤)  ← 할 일 자체
 //   학습 보조·상세·마일스톤 창은 필요할 때만 떠오르고, 닫을 때도 부드럽게 사라진다(lib/presence)
 // 바꾸기는 낙관적으로(화면 먼저, 실패하면 되돌리고 알린다) — 끌어 놓기가 서버를 기다리면 굼뜨다.
-// embedded(2026-10-31) = 로비 달력 자리에 붙인 일정: 왼쪽 칸 대신 칩 한 줄(PlannerFilters), 기본 보기 '주'(WeekView),
-//   새 껍데기 스타일 도구줄, 키보드 단축키 끔(로비에는 다른 입력이 있다). 목표 탭 없이 로비에서 관리한다.
+// embedded(2026-10-31) = 일정 탭에 붙인 일정(처음엔 로비): 왼쪽 칸 없이 보기 둘(달력·보드, 11-30), 기본 '달력',
+//   새 껍데기 스타일 도구줄, 키보드 단축키 끔(로비에는 다른 입력이 있다).
+// 2026-11-30: 로비에서 일정 탭(/schedule)으로 옮겼다 — 시간표·과목별 칸과 같은 화면이라 refreshKey(밖에서 바뀜)·onChanged(안에서 바뀜)로 서로 알린다.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icon, type IconName } from "@/components/icon";
 import { tk, useI18n } from "@/i18n";
@@ -23,7 +24,7 @@ import { AgentProposals } from "@/components/agent-proposals";
 import { LearningAssistPanel } from "./learning-assist";
 import { ListView } from "./list-view";
 import { MilestoneDialog } from "./milestone-dialog";
-import { PlannerFilters, WeekView } from "./planner-parts";
+import { WeekView } from "./planner-parts";
 import { TaskDrawer } from "./task-drawer";
 import { matchesFilter, TasksRail, type RailFilter } from "./tasks-rail";
 import { TimelineView } from "./timeline-view";
@@ -31,31 +32,34 @@ import { TimelineView } from "./timeline-view";
 type View = "week" | "board" | "list" | "timeline" | "calendar";
 const VIEWS: { key: View; label: string; icon: IconName }[] = [
   { key: "week", label: tk("주"), icon: "calendar" },
+  { key: "calendar", label: tk("달력"), icon: "calendar" },
   { key: "board", label: tk("보드"), icon: "board" },
   { key: "list", label: tk("목록"), icon: "list" },
   { key: "timeline", label: tk("타임라인"), icon: "timeline" },
-  { key: "calendar", label: tk("달력"), icon: "calendar" },
 ];
 const VIEW_KEY = "synapse.tasks.view";
 const LOBBY_VIEW_KEY = "synapse.lobby.plan.view";
 const ASSIST_KEY = "synapse.tasks.assist";
 
-export function TasksPage({ embedded = false }: { embedded?: boolean } = {}) {
+export function TasksPage({ embedded = false, refreshKey = 0, onChanged }: {
+  embedded?: boolean; refreshKey?: number; onChanged?: () => void;
+} = {}) {
   const { t } = useI18n();
   const viewKey = embedded ? LOBBY_VIEW_KEY : VIEW_KEY;
-  // 로비에서는 목록 보기를 뺀다 — 주·보드·달력·타임라인이 같은 일을 하고, 목록은 보드의 아래 칸과 겹쳤다(2026-11-01 사용자 피드백)
-  const views = embedded ? VIEWS.filter((v) => v.key !== "list") : VIEWS.filter((v) => v.key !== "week");
+  // 일정 탭에서는 달력·보드 둘만(2026-11-30 관리자: "주별 보기는 달력에 흡수, 중복을 줄이자") — 위의 시간표·과목별 칸이
+  // 주 단위와 과목 단위를 이미 보여 준다. 옛 전체 화면(embedded 아님)은 그대로.
+  const views = embedded ? VIEWS.filter((v) => v.key === "calendar" || v.key === "board") : VIEWS.filter((v) => v.key !== "week");
   const [today] = useState<ISODate>(() => toISO(new Date()));
   const [tasks, setTasks] = useState<Task[] | null>(null);
   const [milestones, setMilestones] = useState<Milestone[]>([]);
   const [learning, setLearning] = useState<LearningAssist | null>(null);
   const [proposals, setProposals] = useState<PlanSuggestion[]>([]); // 에이전트 제안(승인 대기·0040)
-  const [view, setView] = useState<View>(embedded ? "week" : "board");
+  const [view, setView] = useState<View>(embedded ? "calendar" : "board");
   const [filter, setFilter] = useState<RailFilter>({ kind: "all" });
   const [openId, setOpenId] = useState<string | null>(null);
   const [msDialog, setMsDialog] = useState<Milestone | "new" | null>(null);
   const [presetDate, setPresetDate] = useState<ISODate | null>(null);
-  const [composerType, setComposerType] = useState<ComposerType>("memo");
+  const [composerType, setComposerType] = useState<ComposerType>(embedded ? "task" : "memo");
   const [assistOpen, setAssistOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
@@ -92,6 +96,28 @@ export function TasksPage({ embedded = false }: { embedded?: boolean } = {}) {
     void loadLearning();
     void loadProposals();
   }, [loadTasks, loadMilestones, loadLearning, loadProposals]); // eslint-disable-line react-hooks/exhaustive-deps -- 보기 키는 처음 한 번만
+
+  // 같은 화면의 과목별 칸에서 일정을 바꾸면 다시 받는다(처음 한 번은 위에서 받았다)
+  useEffect(() => {
+    if (!refreshKey) return;
+    void loadTasks();
+    void loadMilestones();
+    void loadLearning();
+  }, [refreshKey, loadTasks, loadMilestones, loadLearning]);
+  // 여기서 바뀐 것을 과목별 칸에 알린다 — 목록이 처음 들어올 때는 알리지 않는다
+  const onChangedRef = useRef(onChanged);
+  useEffect(() => {
+    onChangedRef.current = onChanged;
+  }, [onChanged]);
+  // 처음 받기·밖에서 다시 받기 직후 1.5초는 알리지 않는다 — 할 일·마일스톤이 따로 도착해 같은 요청을 두 번 보내던 것
+  const quietUntil = useRef(0);
+  useEffect(() => {
+    quietUntil.current = Date.now() + 1500;
+  }, [refreshKey]);
+  useEffect(() => {
+    if (tasks === null || Date.now() < quietUntil.current) return;
+    onChangedRef.current?.();
+  }, [tasks, milestones]);
 
   useEffect(() => {
     if (!notice) return;
@@ -242,26 +268,20 @@ export function TasksPage({ embedded = false }: { embedded?: boolean } = {}) {
       <div className="tasks-main">
         {embedded ? (
           <header data-ui className="flex flex-wrap items-center gap-2">
-            <div role="tablist" aria-label={t("보기")} className="flex items-center gap-0.5">
+            <div role="tablist" aria-label={t("보기")} className="flex items-center gap-0.5 rounded-full bg-sunken p-0.5">
               {views.map((v) => (
                 <button key={v.key} type="button" role="tab" aria-selected={view === v.key} onClick={() => pickView(v.key)} title={t(v.label)}
-                  className={cn("flex h-8 items-center gap-1.5 rounded-md px-2.5 text-ui", view === v.key ? "bg-sunken text-ink" : "text-ink-muted hover:text-ink")}>
+                  className={cn("flex h-8 items-center gap-1.5 rounded-full px-3 text-ui transition-colors",
+                    view === v.key ? "bg-surface text-ink shadow-[0_1px_3px_rgb(0_0_0/0.08)]" : "text-ink-muted hover:text-ink")}>
                   <Icon name={v.icon} size={15} /> <span className="max-sm:hidden">{t(v.label)}</span>
                 </button>
               ))}
             </div>
-            <div className="ml-auto flex items-center gap-1">
-              <label className="flex h-8 items-center gap-1.5 rounded-md border border-line bg-surface px-2 text-ink-muted focus-within:border-line-strong">
-                <Icon name="search" size={14} />
-                <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("찾기 · #태그")} aria-label={t("할 일 찾기")}
-                  className="w-28 bg-transparent text-meta text-ink outline-none sm:w-40" />
-              </label>
-              <button type="button" onClick={toggleAssist} aria-pressed={assistOpen}
-                title={t("복습 예보·시험 준비도 — 켜면 달력·타임라인에도 복습 일정이 겹쳐 보입니다")}
-                className={cn("flex h-8 items-center gap-1.5 rounded-md px-2.5 text-ui", assistOpen ? "bg-sunken text-ink" : "text-ink-muted hover:text-ink")}>
-                <Icon name="book" size={15} /> <span className="max-sm:hidden">{t("학습 보조")}</span>
-              </button>
-            </div>
+            <button type="button" onClick={toggleAssist} aria-pressed={assistOpen}
+              title={t("복습 예보·시험 준비도 — 켜면 달력·타임라인에도 복습 일정이 겹쳐 보입니다")}
+              className={cn("ml-auto flex h-8 items-center gap-1.5 rounded-full px-3 text-ui", assistOpen ? "bg-sunken text-ink" : "text-ink-muted hover:bg-sunken hover:text-ink")}>
+              <Icon name="book" size={15} /> <span className="max-sm:hidden">{t("학습 보조")}</span>
+            </button>
           </header>
         ) : (
         <header className="tasks-top">
@@ -301,10 +321,6 @@ export function TasksPage({ embedded = false }: { embedded?: boolean } = {}) {
           </button>
         </header>
         )}
-        {embedded && (
-          <PlannerFilters tasks={tasks ?? []} milestones={milestones} today={today} filter={filter} onFilter={setFilter}
-            onEditMilestone={setMsDialog} onNewMilestone={() => setMsDialog("new")} />
-        )}
 
         <AgentProposals items={proposals} onDecided={(s) => { if (s.status === "applied") void loadTasks(); }} />
 
@@ -318,6 +334,7 @@ export function TasksPage({ embedded = false }: { embedded?: boolean } = {}) {
           onClearPreset={() => setPresetDate(null)}
           onCreateTask={create}
           onCreateMilestone={createMilestone}
+          compact={embedded}
         />
 
         {/* 보기를 바꾸면 살짝 떠오르며 바뀐다(key로 다시 그린다) */}

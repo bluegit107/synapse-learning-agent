@@ -1,7 +1,9 @@
 "use client";
 
-// 로비 — 로그인 뒤 첫 화면. 위에서부터: 학습 기지(마스코트) · 메인 도우미 입력 · 이어서 하기/오늘 복습 · 노트북 · 일정(할 일 화면을 끼운 것 — 기본 '주').
-// 문장형 안내는 두지 않는다 — 짧은 자리표시와 ⓘ만(사용자 피드백 2026-10-31). 숫자는 측정값만(카드 수·복습 수·일정).
+// 로비 — 로그인 뒤 첫 화면. 위에서부터: 시냅스 궤도(노트북) · 메인 도우미 입력 · 이어서 하기 · 시험 띠 · 노트북.
+// 오늘 복습 카드는 뺐다(2026-11-30 — 위 막대 복습 단추·배지와 겹친다). 칸은 윤곽 없이 바탕과의 명암으로 나눈다.
+// 일정·시간표는 위 막대의 일정 탭(/schedule)으로 옮겼다(2026-11-30). 시간표의 지금(곧) 수업은 '이어서 하기'가 먼저 띄운다.
+// 문장형 안내는 두지 않는다 — 짧은 자리표시와 ⓘ만(관리자 2026-10-31). 숫자는 측정값만(카드 수·복습 수·일정).
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type FormEvent } from "react";
@@ -10,10 +12,9 @@ import { AgentTrace } from "@/components/agent-trace";
 import { AppBar } from "@/components/app/app-bar";
 import { ChatHistory, loadSession } from "@/components/app/chat-history";
 import { LooseDocs } from "@/components/app/loose-docs";
-import { NotebookTown } from "@/components/app/notebook-town";
-import { NowClass, TimetableDialog } from "@/components/app/timetable";
+import { SynapseOrbit } from "@/components/app/synapse-orbit";
+import { currentClass } from "@/components/app/timetable";
 import { LightModelNote, useLimitErrorText } from "@/components/app/usage-bar";
-import { TasksPage } from "@/components/tasks/tasks-page";
 import { dDay } from "@/lib/dates";
 import { Icon } from "@/components/icon";
 import { InfoTip } from "@/components/info-tip";
@@ -23,7 +24,8 @@ import { useT } from "@/i18n";
 import { api, isConsentRequired } from "@/lib/api";
 import { applyEvent, initialRun, partialResponse, type LiveRun, type StreamEvent } from "@/lib/assistant-stream";
 import { cn } from "@/lib/cn";
-import { handAsk, notebookTint, readContinue, type ContinuePoint } from "@/lib/notebook-state";
+import { NOTEBOOK_ICONS, notebookIcon } from "@/lib/notebook-icon";
+import { handAsk, readContinue, type ContinuePoint } from "@/lib/notebook-state";
 import { useProcessing } from "@/lib/processing";
 import { useRecorder } from "@/lib/recorder";
 import type { CardBucketsOut, ClassSlot, CollectionOut, LearningAssist, PlanSuggestion, SourceDocumentOut, Task } from "@/lib/types";
@@ -38,24 +40,21 @@ export function Lobby() {
   const [cols, setCols] = useState<CollectionOut[] | null>(null);
   const [docs, setDocs] = useState<SourceDocumentOut[]>([]);
   const [slots, setSlots] = useState<ClassSlot[]>([]);
-  const [ttOpen, setTtOpen] = useState(false);
   const [newNonce, setNewNonce] = useState(0);   // 거리의 빈 땅(+)을 누르면 새 노트북 카드를 연다
   const [stats, setStats] = useState<Record<string, NotebookStat>>({});
-  const [due, setDue] = useState<number | null>(null);
   const [cont, setCont] = useState<ContinuePoint | null>(null);
 
   const load = useCallback(() => {
     api.listCollections().then(setCols, () => setCols([]));
     api.listDocuments().then(setDocs, () => setDocs([]));
-    api.dueCards(500).then((c) => setDue(c.length), () => setDue(null));
     api.timetable().then(setSlots, () => setSlots([]));
   }, []);
   useEffect(() => {
     load();
     setCont(readContinue());
-    // 예전 일정 주소(/tasks)에서 넘어오면 일정 칸으로 — 내용이 그려진 뒤에
-    if (window.location.hash === "#schedule") setTimeout(() => document.getElementById("schedule")?.scrollIntoView({ behavior: "smooth" }), 600);
-  }, [load]);
+    // 예전 일정 칸 주소(/#schedule)는 일정 탭으로
+    if (window.location.hash === "#schedule") router.replace("/schedule");
+  }, [load, router]);
 
   useEffect(() => {
     if (!cols) return;
@@ -94,44 +93,26 @@ export function Lobby() {
     <>
       <AppBar />
       <main className="mx-auto max-w-page px-4 pt-5 pb-24 sm:px-6">
-        <section data-ui className="overflow-hidden rounded-[14px] border border-line bg-surface">
-          <NotebookTown onNew={() => setNewNonce((n) => n + 1)}
+        <section data-ui className="overflow-hidden rounded-[20px] bg-surface">
+          <SynapseOrbit onNew={() => setNewNonce((n) => n + 1)}
             lots={(cols ?? []).map((c) => {
               const cards = stats[c.id]?.cards;
               return {
-                id: c.id, name: c.name, docs: perNotebook[c.id]?.docs ?? 0, processing: perNotebook[c.id]?.processing ?? 0,
+                id: c.id, name: c.name, icon: notebookIcon(c), docs: perNotebook[c.id]?.docs ?? 0, processing: perNotebook[c.id]?.processing ?? 0,
                 recording: rec.status !== "idle" && rec.collectionId === c.id,
                 familiar: cards && cards.total ? cards.mature / cards.total : 0, due: cards?.due_now ?? 0,
               };
             })} />
         </section>
 
-        {/* 지금(또는 곧) 수업인 노트북 — 시간표 */}
-        <NowClass slots={slots} cols={cols ?? []} onEdit={() => setTtOpen(true)} />
-
         <MainAgent />
 
-        <div className={cn("mt-4 grid gap-3", !!cols?.length && "md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]")}>
-          {!!cols?.length && <ContinueCard point={cont} cols={cols} />}
-          <section data-ui className="flex items-center gap-4 rounded-[14px] border border-line bg-surface p-4">
-            <span className="grid size-10 place-items-center rounded-md bg-sunken text-state-due"><Icon name="repeat" size={20} /></span>
-            <div className="min-w-0 flex-1">
-              <div className="text-meta text-ink-muted">{t("오늘 복습")}</div>
-              <div className="text-heading font-semibold tabular-nums">{due === null ? "–" : t("{n}장", { n: due })}</div>
-            </div>
-            <Link href="/review" className="rounded-md border border-line px-3 py-1.5 text-ui hover:bg-sunken">{t("시작")}</Link>
-          </section>
-        </div>
+        {!!cols?.length && <div className="mt-4"><ContinueCard point={cont} cols={cols} slots={slots} /></div>}
 
         <ExamStrip />
 
         <div data-ui className="mt-8 mb-3 flex items-center justify-between">
           <h2 className="text-title font-semibold text-ink">{t("내 노트북")}</h2>
-          {!!cols?.length && (
-            <button type="button" onClick={() => setTtOpen(true)} className="flex items-center gap-1.5 rounded-full border border-line px-3 py-1.5 text-meta text-ink hover:bg-sunken">
-              <Icon name="calendar" size={14} /> {t("시간표")}
-            </button>
-          )}
         </div>
         {/* NotebookLM식 카드 격자 — 새 노트북이 맨 앞, 카드는 노트북 색을 아주 옅게 깐 큰 카드 */}
         <div data-ui className="grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(232px,1fr))]">
@@ -143,38 +124,58 @@ export function Lobby() {
           ))}
           {loose > 0 && (
             <button type="button" onClick={() => setLooseOpen(true)}
-              className="flex min-h-32 flex-col justify-between rounded-[14px] border border-dashed border-line p-4 text-left text-ink-muted hover:bg-sunken">
+              className="flex min-h-32 flex-col justify-between rounded-[20px] bg-surface/60 p-4 text-left text-ink-muted hover:bg-sunken">
               <Icon name="inbox" size={18} />
               <span className="text-ui">{t("노트북 밖 자료 {n}", { n: loose })}</span>
             </button>
           )}
         </div>
 
-        {ttOpen && cols && <TimetableDialog slots={slots} cols={cols} onChanged={() => api.timetable().then(setSlots, () => undefined)} onClose={() => setTtOpen(false)} />}
         {looseOpen && loose > 0 && (
           <LooseDocs docs={docs.filter((d) => !d.collection_id)} notebooks={cols ?? []} onClose={() => setLooseOpen(false)} onChanged={load} />
         )}
-        <section id="schedule" className="mt-8 scroll-mt-20">
-          <h2 data-ui className="mb-3 text-ui font-semibold text-ink-muted">{t("일정")}</h2>
-          <TasksPage embedded />
-        </section>
       </main>
     </>
   );
 }
 
-function ContinueCard({ point, cols }: { point: ContinuePoint | null; cols: CollectionOut[] | null }) {
+/** 이어서 하기 — 시간표에 지금(또는 1시간 안에 시작하는) 수업이 있으면 그 노트북이 먼저, 없으면 마지막으로 보던 곳.
+ *  수업 노트북이 마지막으로 보던 노트북과 같으면 보던 자료·쪽까지 그대로 연다. */
+function ContinueCard({ point, cols, slots }: { point: ContinuePoint | null; cols: CollectionOut[] | null; slots: ClassSlot[] }) {
   const t = useT();
+  const [now, setNow] = useState<Date | null>(null);
+  useEffect(() => {
+    setNow(new Date());
+    const id = setInterval(() => setNow(new Date()), 60_000);
+    return () => clearInterval(id);
+  }, []);
+  const cls = now ? currentClass(slots, now) : null;
+  const classNb = cls && cols?.find((c) => c.id === cls.slot.collection_id);
+  if (classNb && cls) {
+    const same = point?.notebookId === classNb.id && point.docId;
+    const href = `/n/${classNb.id}${same ? `?doc=${point.docId}${point.page ? `&page=${point.page}` : ""}` : ""}`;
+    return (
+      <section data-ui className="flex items-center gap-4 rounded-[20px] bg-surface p-4">
+        <span className="grid size-10 place-items-center rounded-full bg-sunken text-ink"><Icon name={notebookIcon(classNb)} size={19} /></span>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5 text-meta text-ink-muted">
+            {cls.live && <span className="size-1.5 animate-pulse rounded-full bg-accent" />}
+            {cls.live ? t("지금 수업") : t("곧 수업")} · {cls.slot.start}–{cls.slot.end}{cls.slot.location ? ` · ${cls.slot.location}` : ""}
+          </div>
+          <div className="truncate text-ui font-semibold">{classNb.name}</div>
+        </div>
+        <Link href={href} className="rounded-md bg-accent px-3 py-1.5 text-ui text-on-accent no-underline hover:bg-accent-hover">{t("열기")}</Link>
+      </section>
+    );
+  }
   const nb = point && cols?.find((c) => c.id === point.notebookId);
   const fallback = !nb && cols?.length ? cols[0] : null;
   const href = nb && point
     ? `/n/${nb.id}${point.docId ? `?doc=${point.docId}${point.page ? `&page=${point.page}` : ""}` : ""}`
     : fallback ? `/n/${fallback.id}` : null;
   return (
-    <section data-ui className="flex items-center gap-4 rounded-[14px] border border-line bg-surface p-4">
-      <span className="grid size-10 place-items-center rounded-md text-on-accent" style={{ background: notebookTint(nb?.name ?? fallback?.name ?? "·") }}>
-        <Icon name="play" size={18} />
-      </span>
+    <section data-ui className="flex items-center gap-4 rounded-[20px] bg-surface p-4">
+      <span className="grid size-10 place-items-center rounded-full bg-sunken text-ink"><Icon name={nb ? notebookIcon(nb) : fallback ? notebookIcon(fallback) : "play"} size={19} /></span>
       <div className="min-w-0 flex-1">
         <div className="text-meta text-ink-muted">{t("이어서 하기")}</div>
         {nb && point ? (
@@ -199,6 +200,13 @@ function NotebookCard({ col, stat, docs, processing, recording, onChanged }: {
   const [editing, setEditing] = useState(false);   // 이름 바꾸기 — 브라우저 대화창 대신 카드 안에서
   const [name, setName] = useState(col.name);
   const [confirming, setConfirming] = useState(false);
+  const [picking, setPicking] = useState(false);   // 아이콘 고르기 — 자동(이름 키워드)이 틀리면 사용자가 고친다
+  const icon = notebookIcon(col);
+  const pick = async (name: string) => {
+    setPicking(false);
+    await api.updateCollection(col.id, { icon: name });
+    onChanged();
+  };
   const pct = stat && stat.total ? Math.round((stat.mature / stat.total) * 100) : null;
   const rename = async (e: FormEvent) => {
     e.preventDefault();
@@ -216,19 +224,17 @@ function NotebookCard({ col, stat, docs, processing, recording, onChanged }: {
     onChanged();
   };
   return (
-    <div className="group relative flex min-h-48 flex-col rounded-[16px] border border-line p-5 transition-shadow hover:shadow-[0_2px_12px_rgb(0_0_0/0.08)]"
-      style={{ background: `color-mix(in srgb, ${notebookTint(col.name)} 7%, var(--syn-surface))` }}>
-      <Link href={`/n/${col.id}`} className="absolute inset-0 rounded-[16px]" aria-label={col.name} />
+    <div className={cn("group relative flex min-h-48 flex-col rounded-[20px] bg-surface p-5 transition-[box-shadow,transform] duration-(--dur-base) ease-soft hover:-translate-y-0.5 hover:shadow-[0_6px_20px_rgb(0_0_0/0.06)]",
+      (menu || picking) && "z-30")}>
+      <Link href={`/n/${col.id}`} className="absolute inset-0 rounded-[20px]" aria-label={col.name} />
       <div className="flex items-start gap-2">
-        <span className="grid size-10 place-items-center rounded-full font-serif text-heading font-semibold text-on-accent" style={{ background: notebookTint(col.name) }}>
-          {col.name.slice(0, 1)}
-        </span>
+        <span className="grid size-11 place-items-center rounded-full bg-sunken text-ink"><Icon name={icon} size={21} /></span>
         <span className="flex-1" />
         {editing ? (
           <form onSubmit={rename} className="relative z-10 min-w-0 flex-1">
             <input value={name} onChange={(e) => setName(e.target.value)} autoFocus aria-label={t("노트북 이름")}
               onBlur={(e) => void rename(e as unknown as FormEvent)} onKeyDown={(e) => e.key === "Escape" && (setName(col.name), setEditing(false))}
-              className="w-full rounded-sm border border-line-strong bg-surface px-1.5 py-0.5 text-ui font-semibold outline-none" />
+              className="w-full rounded-lg bg-sunken px-1.5 py-0.5 text-ui font-semibold outline-none" />
           </form>
         ) : null}
         {recording && <span className="size-2 animate-pulse rounded-full bg-state-weak" title={t("녹음 중")} />}
@@ -237,8 +243,9 @@ function NotebookCard({ col, stat, docs, processing, recording, onChanged }: {
           <Icon name="more" size={16} />
         </button>
         {menu && (
-          <div className="absolute top-12 right-3 z-20 w-36 rounded-md border border-line bg-surface p-1 shadow-[0_8px_24px_rgb(0_0_0/0.1)]">
+          <div className="absolute top-12 right-3 z-20 w-36 rounded-xl bg-surface p-1 shadow-[0_8px_24px_rgb(0_0_0/0.1)]">
             <button type="button" onClick={() => (setMenu(false), setEditing(true))} className="block w-full rounded-sm px-2 py-1.5 text-left text-ui hover:bg-sunken">{t("이름 바꾸기")}</button>
+            <button type="button" onClick={() => (setMenu(false), setPicking(true))} className="block w-full rounded-sm px-2 py-1.5 text-left text-ui hover:bg-sunken">{t("아이콘 바꾸기")}</button>
             {confirming ? (
               <button type="button" onClick={() => void remove()} title={t("자료는 노트북 밖으로 옮겨집니다")}
                 className="block w-full rounded-sm bg-state-weak/10 px-2 py-1.5 text-left text-ui font-semibold text-state-weak">{t("지우기 확인")}</button>
@@ -248,6 +255,22 @@ function NotebookCard({ col, stat, docs, processing, recording, onChanged }: {
           </div>
         )}
       </div>
+      {picking && (
+        <div role="dialog" aria-label={t("아이콘 바꾸기")} className="absolute top-14 left-3 z-20 w-64 rounded-xl bg-surface p-2 shadow-[0_8px_24px_rgb(0_0_0/0.12)]">
+          <div className="grid grid-cols-6 gap-1">
+            {NOTEBOOK_ICONS.map((n) => (
+              <button key={n} type="button" onClick={() => void pick(n)} aria-label={n} aria-pressed={n === icon}
+                className={cn("grid size-9 place-items-center rounded-lg text-ink-muted hover:bg-sunken hover:text-ink", n === icon && "bg-sunken text-ink")}>
+                <Icon name={n} size={18} />
+              </button>
+            ))}
+          </div>
+          <div className="mt-1.5 flex justify-between px-1 text-micro">
+            <button type="button" onClick={() => void pick("")} className="text-ink-muted hover:text-ink">{t("자동으로")}</button>
+            <button type="button" onClick={() => setPicking(false)} className="text-ink-muted hover:text-ink">{t("닫기")}</button>
+          </div>
+        </div>
+      )}
       {!editing && <h3 className="mt-4 line-clamp-2 text-heading font-semibold text-ink">{col.name}</h3>}
       <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-meta text-ink-muted">
         <span>{t("자료 {n}", { n: docs })}</span>
@@ -293,13 +316,13 @@ function NewNotebook({ onCreate, openSignal = 0 }: { onCreate: (name: string) =>
   if (!editing)
     return (
       <button type="button" ref={(el) => { box.current = el; }} onClick={() => setEditing(true)}
-        className="flex min-h-48 flex-col items-center justify-center gap-3 rounded-[16px] border border-line bg-sunken text-ink hover:border-line-strong">
+        className="flex min-h-48 flex-col items-center justify-center gap-3 rounded-[20px] bg-surface/60 text-ink hover:bg-surface">
         <span className="grid size-12 place-items-center rounded-full bg-surface text-accent"><Icon name="plus" size={22} /></span>
         <span className="text-ui font-semibold">{t("새 노트북 만들기")}</span>
       </button>
     );
   return (
-    <form ref={(el) => { box.current = el; }} onSubmit={submit} className="flex min-h-48 flex-col justify-between gap-2 rounded-[14px] border border-line-strong bg-surface p-4">
+    <form ref={(el) => { box.current = el; }} onSubmit={submit} className="flex min-h-48 flex-col justify-between gap-2 rounded-[20px] bg-surface p-4">
       <input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder={t("과목 이름")} maxLength={80}
         onKeyDown={(e) => e.key === "Escape" && setEditing(false)}
         className="w-full border-b border-line bg-transparent py-1 text-ui outline-none focus:border-accent" />
@@ -383,7 +406,7 @@ function MainAgent() {
   const active = run.items.find((i) => i.status === "active");
   return (
     <section className="mt-4">
-      <form data-ui onSubmit={ask} className="flex items-center gap-2 rounded-[14px] border border-line bg-surface px-3 py-2 focus-within:border-line-strong">
+      <form data-ui onSubmit={ask} className="flex items-center gap-2 rounded-[20px] bg-surface px-3 py-2 focus-within:ring-2 focus-within:ring-focus">
         <Icon name="sparkle" size={18} />
         <textarea value={q} onChange={(e) => setQ(e.target.value)} rows={1}
           onKeyDown={(e) => {
@@ -405,7 +428,7 @@ function MainAgent() {
         </InfoTip>
         {busy ? (
           <button type="button" onClick={() => void stop()} aria-label={t("중단")} title={t("중단")}
-            className="grid size-8 place-items-center rounded-md border border-line bg-surface text-ink">
+            className="grid size-8 place-items-center rounded-md bg-sunken text-ink">
             <Icon name="stop" size={16} />
           </button>
         ) : (
@@ -416,7 +439,7 @@ function MainAgent() {
         )}
       </form>
       {(busy || shown || error || run.proposals.length > 0) && (
-        <div className="mt-2 rounded-[14px] border border-line bg-surface p-4">
+        <div className="mt-2 rounded-[20px] bg-surface p-4">
           {busy && active && <p role="status" className="hint">{t(active.active)}</p>}
           {(error || (!busy && run.error && !run.final)) && (
             <p className="error-text">
@@ -436,7 +459,7 @@ function MainAgent() {
               const s = run.final!.notebook_suggestion!;
               handAsk(s.collection_id, s.question);
               router.push(`/n/${s.collection_id}`);
-            }} className="mt-2 flex items-center gap-2 rounded-md border border-line px-3 py-2 text-ui hover:bg-sunken">
+            }} className="mt-2 flex items-center gap-2 rounded-md bg-sunken px-3 py-2 text-ui hover:bg-line">
               <Icon name="arrow-right" size={14} /> {t("{name}에서 묻기", { name: run.final.notebook_suggestion.name })}
             </button>
           )}
@@ -476,7 +499,7 @@ function ExamStrip() {
     }
   };
   return (
-    <section data-ui className="mt-4 rounded-[14px] border border-line bg-surface p-4">
+    <section data-ui className="mt-4 rounded-[20px] bg-surface p-4">
       <ul className="grid gap-3">
         {exams.map((m) => {
           const mine = tasks.filter((x) => x.milestone_id === m.milestone_id);
@@ -493,13 +516,13 @@ function ExamStrip() {
               </span>
               {mine.length === 0 ? (
                 <button type="button" disabled={busy === m.milestone_id} onClick={() => void plan(m.milestone_id)}
-                  className="rounded-md border border-line px-3 py-1 text-meta hover:bg-sunken disabled:opacity-50">
+                  className="rounded-full bg-sunken px-3 py-1 text-meta hover:bg-sunken disabled:opacity-50">
                   {busy === m.milestone_id ? t("짜는 중…") : t("학습 계획")}
                 </button>
               ) : (
-                <a href="#schedule" className="w-full truncate pl-[4.5rem] text-meta text-ink-muted no-underline hover:text-ink">
+                <Link href="/schedule" className="w-full truncate pl-[4.5rem] text-meta text-ink-muted no-underline hover:text-ink">
                   {today.length ? t("오늘: {title}", { title: today[0].title }) : t("오늘 할 공부 없음")}
-                </a>
+                </Link>
               )}
             </li>
           );

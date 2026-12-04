@@ -8,6 +8,16 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { api, ApiError } from "./api";
 import type { RecordingOut, TranscriptSegmentOut } from "./types";
 
+// '쪽 따라가기'(원문 도구줄 단추, 12-03) — 켜면 조각마다 서버가 말 내용으로 교수님이 말하는 쪽을 찾는다. 기본 끔
+export const FOLLOW_KEY = "synapse.lecture.follow";
+function followOn(): boolean {
+  try {
+    return localStorage.getItem(FOLLOW_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
 const CHUNK_MS = 15_000;
 const RETRY_MS = 5_000; // 올리기 실패 — 다음 조각을 기다리지 않고 이만큼 뒤 다시(끝낸 뒤에도)
 
@@ -77,7 +87,7 @@ export function RecorderProvider({ children }: { children: ReactNode }) {
   const source = useRef<string | null>(null);
   const idRef = useRef<string | null>(null);
   // 조각마다 녹음 id를 같이 둔다 — 끝낸 뒤 남은 조각이 다음 녹음으로 올라가던 문제(11-16 검토)
-  const queue = useRef<{ id: string; blob: Blob; t0: number; t1: number; page: number | null; source: string | null }[]>([]);
+  const queue = useRef<{ id: string; blob: Blob; t0: number; t1: number; page: number | null; source: string | null; follow: boolean }[]>([]);
   const sending = useRef(false);
   const retry = useRef<ReturnType<typeof setTimeout> | null>(null);
   const flushRef = useRef<() => Promise<void>>(async () => undefined); // 다시 보내기 타이머가 자기 자신을 부른다
@@ -98,7 +108,7 @@ export function RecorderProvider({ children }: { children: ReactNode }) {
       while (queue.current.length) {
         const c = queue.current[0];
         try {
-          const seg = await api.addRecordingChunk(c.id, c.blob, c.t0, c.t1, c.page, c.source);
+          const seg = await api.addRecordingChunk(c.id, c.blob, c.t0, c.t1, c.page, c.source, c.follow);
           queue.current.shift();
           // 지금 녹음의 조각만 화면 전사에 붙인다(끝낸 녹음의 늦은 조각은 서버에만)
           setState((s) => ({ ...s, pending: queue.current.length,
@@ -136,7 +146,7 @@ export function RecorderProvider({ children }: { children: ReactNode }) {
     r.onstop = () => {
       const blob = new Blob(parts, { type: r.mimeType || mime || "audio/webm" });
       if (blob.size > 0 && idRef.current) {
-        queue.current.push({ id: idRef.current, blob, t0, t1: now(), page: page.current, source: source.current });
+        queue.current.push({ id: idRef.current, blob, t0, t1: now(), page: page.current, source: source.current, follow: followOn() });
         setState((st) => ({ ...st, pending: queue.current.length }));
         void flush();
       }

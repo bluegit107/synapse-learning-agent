@@ -95,6 +95,9 @@ def test_numbers_in_learning_record_claims_must_come_from_observation():
     assert numbers_supported("오늘(2026년 10월 12일) 복습할 카드는 313장입니다.", obs)
     assert numbers_supported("복습할 카드가 있습니다.", obs)             # 수가 없으면 통과
     assert not numbers_supported("오늘 복습할 카드는 120장입니다.", obs)  # 지어낸 수
+    sched = ['{"next_class": {"date": "2026-12-08", "start": "09:00"}}']
+    assert numbers_supported("다음 수업은 12월 8일 9:00입니다.", sched)        # ISO의 08·09 = 8·9(12-03)
+    assert not numbers_supported("다음 수업은 12월 9일입니다.", ['{"date": "2026-12-08"}'])
 
 
 def test_date_table_lists_this_week_from_code():

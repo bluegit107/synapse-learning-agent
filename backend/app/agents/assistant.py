@@ -1,6 +1,6 @@
 """학습 도우미 에이전트 — 수집(ReAct 도구 호출) → 작성(구조화 출력) → 검증 세 단계.
 
-QA(agents/qa.py)는 순서가 고정된 워크플로우다: 검색 3채널 → RRF → 재랭커 → 생성 → 검증.
+예전 QA(agents/qa.py, 지금은 없음)는 순서가 고정된 워크플로우였다: 검색 → 생성 → 검증.
 이 에이전트는 **무엇을 확인할지 모델이 고른다** — 자료 검색, 개념 상세, 문서 학습 지도, 복습 상태, 일정.
 대신 하네스가 경계를 쥔다:
 - 도구는 읽기 전용만 등록한다(쓰기 = 제안 큐, 다음 단계). 사용자 id는 도구 인자가 아니라 클로저에서 온다.
@@ -135,6 +135,7 @@ class ReviewArgs(BaseModel):
 
 class ScheduleArgs(BaseModel):
     days: int = Field(default=14, ge=1, le=60, description="오늘부터 며칠 앞까지 볼지")
+    course: str | None = Field(default=None, description="과목(노트북) 이름 일부 — 주면 그 과목의 수업·시험·할 일만")
 
 
 class NotebookArgs(BaseModel):
@@ -190,7 +191,8 @@ SPECS = [
              "학습 상태, 카드 수. '먼저 뭘 알아야 해', '무엇과 연결돼' 같은 질문에 쓴다. 이름은 한국어로 써도 된다.", ConceptArgs),
     ToolSpec("get_learning_map", "문서 하나의 학습 지도: 이 문서가 가르치는 것 요약, 주제 순서, 주제별 핵심 개념, 배경 지식.", MapArgs),
     ToolSpec("get_review_status", "복습 현황: 오늘 복습할 카드 수, 앞으로 7일 예보, 약한 주제, 시험 준비도.", ReviewArgs),
-    ToolSpec("get_schedule", "다가오는 마일스톤(시험·마감)과 마감일이 있는 할 일.", ScheduleArgs),
+    ToolSpec("get_schedule", "일정: 수업 시간표(오늘 수업·과목별 다음 수업 시각·강의실), 다가오는 마일스톤(시험·마감·목표)과 마감일이 있는 할 일 "
+             "— 모두 과목(노트북) 이름이 붙는다. '오늘 수업', '다음 수업 전에 볼 것', '○○ 시험까지 남은 것'에 쓴다.", ScheduleArgs),
     ToolSpec("get_course_info", "수업 정보: 녹음·공지에서 뽑아 둔 과제·시험·공지·교수님 팁·일정 변경(내용·마감·그 말을 한 날·녹음 시각·근거 말). "
              "'과제 뭐였지', '시험 범위', '교수님이 강조한 것', '저번 수업 공지'에 먼저 쓴다. 없으면 search_lecture로 녹음 원문을 찾는다.", CourseInfoArgs),
     ToolSpec("suggest_notebook", "로비 전용 — 개념 설명·자료 내용 질문은 로비에서 답하지 않고 그 과목 노트북에서 묻도록 넘긴다(화면에 버튼). "
@@ -451,24 +453,85 @@ def _get_review_status(ctx: _Ctx, a: ReviewArgs) -> _Result:
             {"title": r.title, "days_left": r.days_left, "cards": r.total, "mature": r.mature, "learning": r.learning, "new": r.new}
             for r in la.milestones[:5]
         ],
+        "due_by_course": _due_by_course(ctx),
     }
     return _Result(payload, f"오늘 복습 {la.due_today}장, 약한 주제 {len(weak)}개")
 
 
+def _due_by_course(ctx: _Ctx) -> list[dict]:
+    """지금 복습할 카드 수를 과목(노트북)별로 — 일정 도구의 과목 이름과 이어 보게(12-03: '그 과목 복습 카드 없음'으로 잘못 답함)."""
+    from app.models import Card
+    rows = ctx.db.execute(
+        select(Collection.name, func.count(Card.id))
+        .join(AtomicDocument, AtomicDocument.id == Card.atomic_id)
+        .join(SourceDocument, SourceDocument.id == AtomicDocument.source_id)
+        .join(Collection, Collection.id == SourceDocument.collection_id)
+        .where(Card.user_id == ctx.user_id, Card.due <= func.now())
+        .group_by(Collection.name).order_by(func.count(Card.id).desc())).all()
+    return [{"course": name, "due": n} for name, n in rows[:10]]
+
+
+WEEKDAYS = "월화수목금토일"
+
+
+def _next_class(slots: list, now: datetime) -> dict | None:
+    """수업 칸들 중 지금 이후 가장 가까운 시작(이번 주·다음 주) — 지금 진행 중이면 그 수업."""
+    best = None
+    for sl in slots:
+        for add in range(8):
+            day = now.date() + timedelta(days=add)
+            if day.weekday() != sl.weekday:
+                continue
+            start = datetime.combine(day, datetime.strptime(sl.start, "%H:%M").time(), tzinfo=now.tzinfo)
+            end = datetime.combine(day, datetime.strptime(sl.end, "%H:%M").time(), tzinfo=now.tzinfo)
+            if end <= now:
+                continue
+            if best is None or start < best[0]:
+                best = (start, sl, start <= now)
+            break
+    if best is None:
+        return None
+    start, sl, ongoing = best
+    return {"date": start.date().isoformat(), "weekday": WEEKDAYS[sl.weekday], "start": sl.start, "end": sl.end,
+            "location": sl.location, "ongoing": ongoing}
+
+
 def _get_schedule(ctx: _Ctx, a: ScheduleArgs) -> _Result:
-    today, _tz = planning.local_today(planning.DEFAULT_TZ)
+    """시간표 · 마일스톤 · 할 일을 과목(노트북) 이름으로 엮어서(0039 collection_id) — 12-03: 시간표를 에이전트가 못 보던 것을 붙임."""
+    from zoneinfo import ZoneInfo
+
+    from app.agents import timetable
+    today, tz = planning.local_today(planning.DEFAULT_TZ)
+    now = datetime.now(ZoneInfo(tz))
     until = today + timedelta(days=a.days)
-    ms = [m for m in planning.list_milestones(ctx.db, ctx.user_id) if today <= m.date <= until]
+    names = {c.id: c.name for c in ctx.db.scalars(select(Collection).where(Collection.user_id == ctx.user_id))}
+    want = (a.course or "").strip().lower()
+    keep = (lambda cid: bool(want) and want in (names.get(cid) or "").lower()) if want else (lambda cid: True)
+    ms = [m for m in planning.list_milestones(ctx.db, ctx.user_id) if today <= m.date <= until and keep(m.collection_id)]
     tasks = [t for t in planning.list_tasks(ctx.db, ctx.user_id)
-             if t.status != "done" and t.due_date is not None and t.due_date <= until]
+             if t.status != "done" and t.due_date is not None and t.due_date <= until and keep(t.collection_id)]
+    by_course: dict = {}
+    for sl in timetable.list_slots(ctx.db, ctx.user_id):
+        if keep(sl.collection_id):
+            by_course.setdefault(sl.collection_id, []).append(sl)
+    today_classes = sorted(({"course": names.get(cid), "start": sl.start, "end": sl.end, "location": sl.location}
+                            for cid, sls in by_course.items() for sl in sls if sl.weekday == today.weekday()),
+                           key=lambda x: x["start"])
+    courses = [{"course": names.get(cid), "professor": next((sl.professor for sl in sls if sl.professor), None),
+                "times": [f"{WEEKDAYS[sl.weekday]} {sl.start}-{sl.end}" for sl in sorted(sls, key=lambda x: (x.weekday, x.start))],
+                "next_class": _next_class(sls, now)} for cid, sls in by_course.items()]
+    courses.sort(key=lambda c: (c["next_class"] or {}).get("date", "9999") + (c["next_class"] or {}).get("start", ""))
     payload = {
-        "today": today.isoformat(), "until": until.isoformat(), "days": a.days,
-        "milestones": [{"title": m.title, "kind": m.kind, "date": m.date.isoformat(),
+        "today": today.isoformat(), "weekday": WEEKDAYS[today.weekday()], "now": now.strftime("%H:%M"),
+        "until": until.isoformat(), "days": a.days, "course_filter": a.course,
+        "today_classes": today_classes,
+        "courses": courses,
+        "milestones": [{"title": m.title, "kind": m.kind, "date": m.date.isoformat(), "course": names.get(m.collection_id),
                         "tasks_done": m.task_done, "tasks_total": m.task_total} for m in sorted(ms, key=lambda m: m.date)[:10]],
-        "tasks": [{"title": t.title, "due": t.due_date.isoformat(), "status": t.status, "overdue": t.due_date < today}
-                  for t in sorted(tasks, key=lambda t: t.due_date)[:15]],
+        "tasks": [{"title": t.title, "due": t.due_date.isoformat(), "status": t.status, "overdue": t.due_date < today,
+                   "course": names.get(t.collection_id)} for t in sorted(tasks, key=lambda t: t.due_date)[:15]],
     }
-    return _Result(payload, f"{a.days}일 안 마일스톤 {len(ms)}개, 할 일 {len(tasks)}개")
+    return _Result(payload, f"오늘 수업 {len(today_classes)}개 · 과목 {len(courses)}개 · {a.days}일 안 마일스톤 {len(ms)}개, 할 일 {len(tasks)}개")
 
 
 def _propose_task(ctx: _Ctx, a: ProposeArgs) -> _Result:

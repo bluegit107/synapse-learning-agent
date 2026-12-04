@@ -103,7 +103,7 @@ export default function SettingsPage() {
   );
 }
 
-// 계정 삭제(11-28 법·정책 검토) — 사용자 피드백에게 요청하지 않고 직접. 이메일을 그대로 다시 써야 지운다(되돌릴 수 없다)
+// 계정 삭제(11-28 법·정책 검토) — 관리자에게 요청하지 않고 직접. 이메일을 그대로 다시 써야 지운다(되돌릴 수 없다)
 function DeleteAccount({ email, onDeleted }: { email: string; onDeleted: () => Promise<void> }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);

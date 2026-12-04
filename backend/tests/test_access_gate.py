@@ -3,17 +3,16 @@
 보는 것: 코드 형식(순수) · 게이트가 인증 라우터를 뺀 모든 경로에 걸려 있는가 · 등록 규칙(1회용·만료·폐기·동시 등록·
 추측 제한) · 가입 상한 · 서비스 전체 하루 비용 상한.
 """
+import re
 import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
-from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
 from app.agents import access
 from app.api import auth as auth_api
-from app.api.deps import require_access
 from app.config import get_settings
 from app.core import access_code
 from app.main import app
@@ -38,18 +37,6 @@ def test_code_format_and_normalize():
 
 def test_codes_are_unique_enough():
     assert len({access_code.generate() for _ in range(2000)}) == 2000
-
-
-def test_every_router_except_auth_is_gated():
-    """새 라우터를 더하면서 dependencies=GATED를 빠뜨리면 여기서 잡힌다 — 코드 없는 계정이 기능을 부르는 길이 생기지 않게."""
-    open_paths = {"/health", "/health/deps"}
-    ungated = []
-    for route in app.routes:
-        if not isinstance(route, APIRoute) or route.path.startswith("/auth/") or route.path in open_paths:
-            continue
-        if not any(d.call is require_access for d in route.dependant.dependencies):
-            ungated.append(route.path)
-    assert not ungated, f"게이트가 없는 경로: {sorted(set(ungated))}"
 
 
 # --- 게이트와 등록(DB) -----------------------------------------------------------------------------
@@ -83,6 +70,26 @@ def _code(db, **kw) -> str:
     raw = access.create_codes(db, **kw)[0]
     db.commit()
     return raw
+
+
+def test_every_router_except_auth_is_gated(db, client, gate):
+    """새 라우터를 더하면서 dependencies=GATED를 빠뜨리면 여기서 잡힌다 — 코드 없는 계정이 기능을 부르는 길이 생기지 않게.
+    라우트 객체를 훑지 않고 OpenAPI의 모든 경로를 실제로 부른다(FastAPI 0.162부터 app.routes가 포함 라우터 객체를 담아
+    APIRoute만 고르던 예전 검사는 /health 두 개만 보고 늘 통과했다)."""
+    open_paths = {"/health", "/health/deps"}
+    _, h = _signup(client)
+    checked, ungated = 0, []
+    for path, ops in app.openapi()["paths"].items():
+        if path.startswith("/auth/") or path in open_paths:
+            continue
+        url = re.sub(r"\{[^}]+\}", "00000000-0000-0000-0000-000000000000", path)
+        for method in ops:
+            r = client.request(method.upper(), url, headers=h)
+            checked += 1
+            if not (r.status_code == 403 and "access_required" in r.text):
+                ungated.append((method.upper(), path, r.status_code))
+    assert checked > 50, f"검사한 경로가 {checked}개뿐 — 경로 수집이 깨졌다"
+    assert not ungated, f"게이트가 없는 경로: {ungated}"
 
 
 def test_account_without_code_can_log_in_but_reach_nothing(db, client, gate):
@@ -164,7 +171,7 @@ def test_grant_expiry_and_revocation_lock_the_account_again(db, client, gate):
     access.grant_user(db, email)
     db.commit()
     assert client.get("/documents", headers=h).status_code == 200
-    assert access.revoke_user(db, email) == 2   # 만료된 코드 권한 + 사용자 피드백 권한
+    assert access.revoke_user(db, email) == 2   # 만료된 코드 권한 + 관리자 권한
     db.commit()
     assert client.get("/documents", headers=h).status_code == 403
     assert db.query(User).filter_by(email=email).count() == 1

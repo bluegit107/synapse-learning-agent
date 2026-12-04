@@ -75,7 +75,7 @@ def _clip(text: str) -> str:
 @dataclass
 class OpenRouterWebSearch:
     api_key: str
-    model: str = "google/gemini-2.5-flash"
+    model: str = "google/gemini-3-flash-preview"
     engine: str = "exa"
     base_url: str = "https://openrouter.ai/api/v1"
     timeout: float = 45.0

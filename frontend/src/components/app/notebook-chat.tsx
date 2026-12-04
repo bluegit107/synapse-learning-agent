@@ -114,7 +114,7 @@ export function NotebookChat({ notebookId, suggestions, onOpenSource, onOpenConc
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div data-ui className="flex min-h-0 flex-1 flex-col">
       <div className="flex flex-none items-center justify-end gap-1 px-2 pt-1">
         <ChatHistory scope="notebook" collectionId={notebookId} current={session} onPick={(sid) => void openPast(sid)}
           onNew={() => {
@@ -127,7 +127,7 @@ export function NotebookChat({ notebookId, suggestions, onOpenSource, onOpenConc
           <div className="flex h-full flex-col justify-end gap-2 pb-2">
             {suggestions.slice(0, 3).map((s) => (
               <button key={s} type="button" onClick={() => void ask(s)}
-                className="self-start rounded-full border border-line bg-surface px-3 py-1.5 text-left text-meta text-ink-muted hover:border-line-strong hover:text-ink">
+                className="self-start rounded-full bg-sunken px-3 py-1.5 text-left text-meta text-ink-muted hover:text-ink">
                 {s}
               </button>
             ))}
@@ -149,7 +149,7 @@ export function NotebookChat({ notebookId, suggestions, onOpenSource, onOpenConc
           <Icon name={withHeard ? "check" : "plus"} size={14} />
         </button>
       )}
-      <form onSubmit={submit} className="mx-3 mb-3 flex items-end gap-2 rounded-xl border border-line bg-surface px-3 py-2 focus-within:border-line-strong">
+      <form onSubmit={submit} className="mx-3 mb-3 flex items-end gap-2 rounded-[20px] bg-sunken px-3 py-2 focus-within:ring-2 focus-within:ring-focus">
         <textarea value={q} onChange={(e) => setQ(e.target.value)} rows={1} placeholder={t("이 노트북에 묻기")}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -160,7 +160,7 @@ export function NotebookChat({ notebookId, suggestions, onOpenSource, onOpenConc
           className="max-h-40 min-h-6 flex-1 resize-none border-0 bg-transparent py-1 text-ui text-ink outline-none [field-sizing:content]" />
         {busyTurn ? (
           <button type="button" onClick={() => void stop()} aria-label={t("중단")} title={t("중단")}
-            className="grid size-8 place-items-center rounded-md border border-line bg-surface text-ink">
+            className="grid size-8 place-items-center rounded-md bg-sunken text-ink">
             <Icon name="stop" size={16} />
           </button>
         ) : (

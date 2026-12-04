@@ -138,8 +138,10 @@ _URL = re.compile(r"https?://|www\.|\b[a-z0-9-]+\.(?:com|net|org|kr|xyz)\b", re.
 def numbers_supported(text: str, observations: list[str]) -> bool:
     """학습 기록(T) 문장의 결정적 검사 — 문장에 나온 수(카드 수·날짜·일수)가 모두 인용한 관찰에 있어야 한다.
     원문 근거(S)의 임베딩 검증에 해당하는 것을 수치에 대해 코드로 한다: 지어낸 숫자는 통과하지 못한다."""
-    seen = {n for o in observations for n in _NUM.findall(o)}
-    return all(n in seen for n in _NUM.findall(text))
+    def norm(n: str) -> str:   # '08'(ISO 날짜·시각)과 '8'(12월 8일)을 같은 수로 — 12-03: 시간표·마감 문장이 통째로 빠졌다
+        return n if "." in n else str(int(n))
+    seen = {norm(n) for o in observations for n in _NUM.findall(o)}
+    return all(norm(n) in seen for n in _NUM.findall(text))
 
 
 # 쓰기 요청 감지(결정적) — "할 일 만들어줘"류. 하네스의 종료 조건 검사에 쓴다: 이런 요청인데 제안 도구를 한 번도 안 부르고
@@ -173,6 +175,9 @@ STEP_SYSTEM_PROMPT = """당신은 Synapse 학습 도우미 에이전트입니다
    마감일은 계산하지 말고 사용자가 말한 표현 그대로 넣습니다(코드가 날짜로 바꿉니다). 필요하면 먼저 get_schedule·get_review_status로 상황을 봅니다.
 7. 과목 전체 상황·'무엇부터'는 list_notebooks, 틀린 것·약한 곳은 get_quiz_results(+ get_review_status), 수업에서 교수님이 한 말·공지는
    search_lecture로 봅니다. 개념 설명은 search_documents가 기본입니다. 계획을 세울 때는 이것들을 함께 봅니다.
+8. 수업 시간표·오늘 수업·'다음 수업 전에'·과목별 시험·마감은 get_schedule(필요하면 course로 과목을 좁힘) — 결과의 과목 이름으로
+   그 과목의 퀴즈·복습·수업 정보를 이어서 봅니다. '다음 수업 전에 뭘 볼까'처럼 복습을 함께 물으면 get_schedule과 같은 걸음에
+   get_review_status·get_quiz_results도 부릅니다(일정만 보고 끝내지 않는다).
 """
 
 COMPOSE_SYSTEM_PROMPT = """당신은 학습 도우미의 답 작성 단계입니다. 아래 '근거 목록'만 사용해 사용자의 질문에 답합니다.

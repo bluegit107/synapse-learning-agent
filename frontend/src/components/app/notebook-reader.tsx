@@ -13,7 +13,7 @@ import { useT } from "@/i18n";
 import { api, ApiError, isConsentRequired } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { AUTO, pickLine, placeNote as placeAgentNote, shouldAutoNote, type TextLine } from "@/lib/lecture-assist";
-import { formatClock, useRecorder } from "@/lib/recorder";
+import { FOLLOW_KEY, formatClock, useRecorder } from "@/lib/recorder";
 import type { PageNoteOut, SourceDocumentOut, TranscriptSegmentOut } from "@/lib/types";
 
 const PdfReader = dynamic(() => import("@/components/reader/pdf-reader").then((m) => m.PdfReader), { ssr: false });
@@ -57,6 +57,7 @@ export function NotebookReader({ doc, notebookId, initialPage, onPage }: {
   const [agentError, setAgentError] = useState<string | null>(null);
   const page = useRef(initialPage ?? 1);
   const [auto, setAuto] = useState(false);
+  const [follow, setFollow] = useState(false);   // '쪽 따라가기'(12-03 기본 끔) — 자료를 오가는 수업에선 맞지 않아 학생이 고른다
   const lastPenAt = useRef(0);
   const timelineNow = useRef<() => number>(() => Date.now());
   const lastNoteAtByPage = useRef<Record<number, number>>({});
@@ -67,6 +68,7 @@ export function NotebookReader({ doc, notebookId, initialPage, onPage }: {
   useEffect(() => {
     try {
       setAuto(localStorage.getItem(AUTO_KEY) === "1");
+      setFollow(localStorage.getItem(FOLLOW_KEY) === "1");
     } catch {
       // 기본 = 요청할 때만
     }
@@ -247,6 +249,18 @@ export function NotebookReader({ doc, notebookId, initialPage, onPage }: {
               return !v;
             })}>
             <Icon name="repeat" size={15} />
+          </button>
+          <button type="button" className={cn("ink-tool", follow && "on")} aria-pressed={follow}
+            title={t("쪽 따라가기 — 교수님이 말하는 쪽을 말 내용으로 찾아 알려 줌(한 자료로 수업할 때만 켜세요)")} aria-label={t("쪽 따라가기")}
+            onClick={() => setFollow((v) => {
+              try {
+                localStorage.setItem(FOLLOW_KEY, v ? "0" : "1");
+              } catch {
+                // 무시
+              }
+              return !v;
+            })}>
+            <Icon name="route" size={15} />
           </button>
         </>
       )}

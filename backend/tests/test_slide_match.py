@@ -54,7 +54,9 @@ def _axis(i: int) -> list[float]:
 
 
 @pytest.mark.db
-def test_chunks_follow_the_spoken_slide_not_the_viewed_one(db):
+def test_chunks_follow_the_spoken_slide_not_the_viewed_one(db, monkeypatch):
+    from app.config import get_settings
+    monkeypatch.setattr(get_settings(), "slide_follow", True)   # 12-03부터 기본 끔 — 켰을 때의 동작
     user = User(email=f"sm-{uuid.uuid4().hex[:8]}@example.com", password_hash="x")
     db.add(user)
     db.flush()
@@ -83,3 +85,34 @@ def test_chunks_follow_the_spoken_slide_not_the_viewed_one(db):
     seg = lecture.add_chunk(db, user.id, r.id, b"zz", "audio/webm", t_start_ms=60000, t_end_ms=75000, page=2,
                             source_id=bare.id, stt=MockSTT(), embedder=_PageEmbedder(0))
     assert (seg.page, seg.page_by, seg.source_id) == (2, "view", bare.id)
+
+
+def test_slide_follow_off_by_default_keeps_viewed_page(db):
+    """12-03 — 기본 끔: 말 내용과 상관없이 보던 쪽, 임베딩을 부르지 않는다(실제 수업은 자료 여러 개를 오간다)."""
+    class NoEmbed:
+        def embed(self, texts):
+            raise AssertionError("임베딩을 부르면 안 된다")
+    user = User(email=f"sm-{uuid.uuid4().hex[:8]}@example.com", password_hash="x")
+    db.add(user)
+    db.flush()
+    nb = Collection(user_id=user.id, name="추천 시스템", position=0)
+    doc = SourceDocument(user_id=user.id, filename="w10.pdf", file_type="pdf", content_hash=uuid.uuid4().hex,
+                         storage_path="/nonexistent", status="ready", page_count=5)
+    db.add_all([nb, doc])
+    db.flush()
+    r = Recording(user_id=user.id, collection_id=nb.id, source_id=doc.id, title="녹음 1")
+    db.add(r)
+    db.commit()
+    seg = lecture.add_chunk(db, user.id, r.id, b"a", "audio/webm", t_start_ms=0, t_end_ms=15000, page=2,
+                            stt=MockSTT(), embedder=NoEmbed())
+    assert (seg.page, seg.page_by) == (2, "view")
+    # 화면의 '쪽 따라가기'를 켜면(follow) 그 요청만 말 내용으로 찾는다 — 앵커가 없는 자료라 결과는 보던 쪽이지만 임베딩은 부른다
+    called = []
+
+    class Spy:
+        def embed(self, texts):
+            called.append(texts)
+            return [[0.0] * 4 for _ in texts]
+    lecture.add_chunk(db, user.id, r.id, b"b", "audio/webm", t_start_ms=15000, t_end_ms=30000, page=2,
+                      stt=MockSTT(), embedder=Spy(), follow=True)
+    assert called

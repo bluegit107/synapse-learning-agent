@@ -5,6 +5,7 @@
 // 서재·목표 탭은 뺐다(2026-10-31): 배우는 길·그래프는 노트북 안, 노트북 밖 자료(/library)·일정(/tasks)은 로비에서 들어간다.
 // 복습 탭도 뺐다(2026-11-01): 전체 복습은 오른쪽 복습 단추(배지 = 지금 복습할 카드) → 오늘 복습·전체 기록, 노트북 안 복습 탭은 그 노트북 현황.
 //   탭이 로비 하나뿐이라 탭 줄 대신 로고가 로비로 간다.
+// 일정 탭을 더했다(2026-11-30 관리자): 로비 아래 일정 + 수업 시간표 → /schedule(로비 옆).
 // 노트북처럼 넓은 작업 화면은 wide(양끝까지) + 경로(노트북 이름)·화면별 도구(녹음 등)를 받는다. 문장형 안내 없이 툴팁만.
 import { LayoutGroup, MotionConfig, motion } from "motion/react";
 import Link from "next/link";
@@ -21,13 +22,15 @@ import { setThemePref, useIsDark } from "@/lib/theme";
 
 const TABS: { href: string; label: string; icon: IconName }[] = [
   { href: "/", label: tk("로비"), icon: "home" },
+  { href: "/schedule", label: tk("일정"), icon: "calendar" },
 ];
 
 function activeTab(pathname: string): string | null {
   if (pathname === "/" || pathname.startsWith("/n/")) return "/";
   if (pathname.startsWith("/review")) return "/review";
+  if (pathname.startsWith("/schedule") || pathname.startsWith("/tasks")) return "/schedule";
   if (["/consent", "/privacy", "/login", "/register", "/settings", "/runs"].some((p) => pathname.startsWith(p))) return null;
-  return "/";   // 서재(/library)·일정(/tasks)·자료 관리는 로비에서 들어가는 화면
+  return "/";   // 서재(/library)·자료 관리는 로비에서 들어가는 화면
 }
 
 export function IconButton({ label, onClick, href, active, children }: {
@@ -64,7 +67,7 @@ export function AppBar({ crumbs, actions, wide = false }: { crumbs?: ReactNode; 
   return (
     <MotionConfig reducedMotion="user">
       <TooltipProvider>
-        <header data-ui className="sticky top-0 z-30 h-16 border-b border-line bg-surface/90 backdrop-blur-md [view-transition-name:syn-nav]">
+        <header data-ui className="sticky top-0 z-30 h-16 bg-paper/85 backdrop-blur-md [view-transition-name:syn-nav]">
           <div className={cn("flex h-full items-center gap-3", wide ? "px-4" : "mx-auto max-w-page px-4 sm:px-6")}>
             <Link href="/" className="group flex flex-none items-center gap-2" aria-label={t("로비")}>
               <span aria-hidden className="size-6 transition-transform duration-(--dur-slow) ease-soft group-hover:rotate-45"
@@ -78,11 +81,11 @@ export function AppBar({ crumbs, actions, wide = false }: { crumbs?: ReactNode; 
                   const badge = l.href === "/" ? processing : l.href === "/review" ? due : 0;
                   return (
                     <Link key={l.href} href={l.href} aria-current={active ? "page" : undefined} title={t(l.label)}
-                      className={cn("relative flex h-9 items-center gap-2 rounded-md px-2.5 text-ui transition-colors duration-(--dur-fast) ease-soft",
+                      className={cn("relative flex h-9 items-center gap-2 rounded-full px-3 text-ui transition-colors duration-(--dur-fast) ease-soft",
                         active ? "text-ink" : "text-ink-muted hover:text-ink")}>
                       {active && (
                         <motion.span layoutId="appbar-active" transition={{ type: "spring", stiffness: 500, damping: 40 }}
-                          className="absolute inset-0 rounded-md bg-sunken" />
+                          className="absolute inset-0 rounded-full bg-surface shadow-[0_1px_3px_rgb(0_0_0/0.08)]" />
                       )}
                       <span className="relative flex items-center gap-2">
                         <Icon name={l.icon} size={16} />

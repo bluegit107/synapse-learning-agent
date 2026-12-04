@@ -8,12 +8,16 @@ from app.agents import quizzes, usage
 from app.config import get_settings
 from app.core import quiz as rules
 from app.core.mock_llm import HeuristicMockLLMProvider
+from app.core.providers import build_embedding_provider
 from app.core.usage_window import WINDOW, current_window
 from app.models import AtomicDocument, LLMCall
 from app.schemas import QuizGenItem, QuizGenOut
 from tests.test_collections_api import _consent, _doc, _login, client  # noqa: F401 — 픽스처 재사용
 
 BODY = "프로세스는 실행 중인 프로그램이며 자기만의 주소 공간을 가진다. 스레드는 프로세스 안에서 주소 공간을 함께 쓴다. " * 2
+
+
+EMB = build_embedding_provider("mock")
 
 
 def _atom(i: int, body: str = BODY) -> rules.Atom:
@@ -32,8 +36,12 @@ def test_spread_picks_evenly_prefers_near_and_unused():
 
 
 def test_problem_rejects_bad_items():
-    ok = QuizGenItem(explanation="e", question="q", choices=["a", "b", "c", "d"], answer_index=2, ref="A1")
+    ok = QuizGenItem(explanation="e", question="q", choices=["a", "b", "c", "d"], answer_index=2,
+                     rationales=["r1", "r2", "r3", "r4"], hint="무엇을 떠올릴까", ref="A1")
     assert rules.problem(QuizGenOut(items=[ok]), 1) is None
+    assert "rationales" in rules.problem(QuizGenOut(items=[ok.model_copy(update={"rationales": ["r1"]})]), 1)
+    assert "hint" in rules.problem(QuizGenOut(items=[ok.model_copy(update={"hint": " "})]), 1)
+    assert "정답" in rules.problem(QuizGenOut(items=[ok.model_copy(update={"hint": "c를 고르면 된다"})]), 1)   # 힌트가 정답을 말함
     assert rules.problem(QuizGenOut(items=[ok.model_copy(update={"choices": ["a", "a", "c", "d"]})]), 1)
     assert rules.problem(QuizGenOut(items=[ok.model_copy(update={"answer_index": 4})]), 1)
     assert rules.problem(QuizGenOut(items=[ok.model_copy(update={"ref": "A2"})]), 1)
@@ -65,10 +73,11 @@ def _setup(client, db):
 
 
 @pytest.mark.db
-def test_quiz_is_made_on_request_and_weak_reuses_wrong_items(db, client):
+def test_quiz_is_made_on_request_and_weak_reuses_wrong_items(db, client, monkeypatch):
+    monkeypatch.setattr(quizzes, "make_similarity_fn", lambda emb: lambda text, ev: [1.0] * len(ev))   # 흐름만 본다(근거 대조는 아래 따로)
     h, me, nb = _setup(client, db)
     llm = HeuristicMockLLMProvider()
-    q = quizzes.create(db, me.id, uuid.UUID(nb["id"]), 5, "all", llm=llm)
+    q = quizzes.create(db, me.id, uuid.UUID(nb["id"]), 5, "all", llm=llm, embedder=EMB)
     assert q.n == 5 and q.reused == 0 and all(len(it.choices) == 4 and it.page for it in q.items)
     calls = len(llm.calls)
     # 두 문제 틀림(하나는 모르겠음) → 약한 것 위주: 틀린 두 문제는 그대로 다시 쓰고 나머지만 새로 만든다
@@ -76,13 +85,13 @@ def test_quiz_is_made_on_request_and_weak_reuses_wrong_items(db, client):
     right = [(it.id, it.answer_index) for it in q.items[2:]]
     assert client.post(f"/quizzes/{q.id}/attempts", headers=h,
                        json={"answers": [{"item_id": str(i), "choice": c} for i, c in wrong + right]}).json() == {"correct": 3, "total": 5}
-    w = quizzes.create(db, me.id, uuid.UUID(nb["id"]), 4, "weak", llm=llm)
+    w = quizzes.create(db, me.id, uuid.UUID(nb["id"]), 4, "weak", llm=llm, embedder=EMB)
     assert w.reused == 2 and w.n == 4 and {it.question for it in w.items[:2]} == {q.items[0].question, q.items[1].question}
     assert len(llm.calls) == calls + 1
     listed = client.get(f"/quizzes?collection={nb['id']}", headers=h).json()
     assert [x["n"] for x in listed] == [4, 5] and listed[1]["last_correct"] == 3
     # 다 틀린 것만 다시 쓰면 생성 호출이 없다
-    assert quizzes.create(db, me.id, uuid.UUID(nb["id"]), 2, "weak", llm=llm).reused == 2 and len(llm.calls) == calls + 1
+    assert quizzes.create(db, me.id, uuid.UUID(nb["id"]), 2, "weak", llm=llm, embedder=EMB).reused == 2 and len(llm.calls) == calls + 1
 
 
 @pytest.mark.db
@@ -116,3 +125,47 @@ def test_processing_confirm_respects_usage_limit(db, client):
     r = client.post(f"/documents/{doc.id}/confirm", json={}, headers=h)
     assert r.status_code == 429 and r.json()["detail"]["code"] == "usage_limit"
     assert client.get("/usage/limits", headers=h).json()["window_usd"] == get_settings().usage_window_usd
+
+
+def test_quiz_drops_items_whose_explanation_the_source_does_not_support(monkeypatch):
+    """정답 풀이를 근거 원자문서와 대조 — 원문이 받쳐 주지 않는 문항은 버린다."""
+    atom = _atom(1)
+    good = QuizGenItem(explanation="원문이 받쳐 주는 풀이", question="q", choices=["a", "b", "c", "d"], answer_index=0,
+                       rationales=["r"] * 4, hint="h", ref="A1")
+    bad = good.model_copy(update={"explanation": "지어낸 풀이"})
+    monkeypatch.setattr(quizzes, "make_similarity_fn", lambda emb: lambda text, ev: [0.9 if text.startswith("원문") else 0.1] * len(ev))
+    kept = quizzes._grounded([(atom, good), (atom, bad)], EMB)
+    assert [it.explanation for _, it in kept] == ["원문이 받쳐 주는 풀이"]
+
+
+def test_problem_allows_slack_only_when_asked():
+    """12-02 — 다시 쓴 뒤에는 조각 하나·둘 빠진 묶음도 받는다(첫 시도는 엄격)."""
+    from app.core import quiz as qr
+    from app.schemas import QuizGenItem, QuizGenOut
+    item = lambda r: QuizGenItem(question="q", choices=["a", "b", "c", "d"], answer_index=0, explanation="e",
+                                 rationales=["1", "2", "3", "4"], hint="h", ref=r)
+    out = QuizGenOut(items=[item(f"A{i}") for i in range(2, 11)])
+    assert "A1" in qr.problem(out, 10)
+    assert qr.problem(out, 10, slack=2) is None
+
+
+def test_problem_rejects_leaked_fragment_refs():
+    """12-02 — 문제·보기에 '[]'·'원문'이 나오면 되돌려 고쳐 쓰게 한다(학생은 조각을 보지 못한다)."""
+    from app.core import quiz as qr
+    from app.schemas import QuizGenItem, QuizGenOut
+    item = QuizGenItem(question="원문 [A1]에 명시된 강의 정보로 옳은 것은?", choices=["a", "b", "c", "d"], answer_index=0,
+                       explanation="e", rationales=["1", "2", "3", "4"], hint="h", ref="A1")
+    assert "조각 번호" in qr.problem(QuizGenOut(items=[item]), 1)
+    ok = item.model_copy(update={"question": "ReLU의 미분값으로 옳은 것은?"})
+    assert qr.problem(QuizGenOut(items=[ok]), 1) is None
+
+
+def test_cover_and_short_atoms_are_not_quiz_material():
+    """12-04 리허설 — 표지(1쪽)·짧은 조각은 문제로 내지 않는다('이 강의의 주제는?' 같은 문항이 나왔다)."""
+    import uuid as _u
+
+    from app.core import quiz as qr
+    body = "가중합에 편향을 더하고 활성화 함수를 거쳐 출력을 낸다. " * 4
+    assert not qr.quizable(qr.Atom(_u.uuid4(), _u.uuid4(), "표지", body, page=1))
+    assert not qr.quizable(qr.Atom(_u.uuid4(), _u.uuid4(), "목차", "1. 소개 2. 방법", page=2))
+    assert qr.quizable(qr.Atom(_u.uuid4(), _u.uuid4(), "신경 단위", body, page=4))

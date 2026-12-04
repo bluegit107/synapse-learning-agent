@@ -27,7 +27,7 @@ export function LooseDocs({ docs, notebooks, onClose, onChanged }: {
   return (
     <div data-ui className="fixed inset-0 z-50 grid place-items-center bg-ink/20 p-4 backdrop-blur-[2px]" onClick={onClose}>
       <div role="dialog" aria-modal="true" aria-label={t("노트북 밖 자료")} onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[80vh] w-full max-w-xl flex-col overflow-hidden rounded-[14px] border border-line bg-surface shadow-[0_12px_40px_rgb(0_0_0/0.15)]">
+        className="flex max-h-[80vh] w-full max-w-xl flex-col overflow-hidden rounded-[20px] bg-surface shadow-[0_12px_40px_rgb(0_0_0/0.15)]">
         <div className="flex items-center gap-2 border-b border-line px-4 py-3">
           <Icon name="inbox" size={16} />
           <span className="text-ui font-semibold">{t("노트북 밖 자료")}</span>
@@ -42,7 +42,7 @@ export function LooseDocs({ docs, notebooks, onClose, onChanged }: {
               <span className="min-w-0 flex-1 truncate text-meta" title={d.filename}>{d.filename}</span>
               <select defaultValue="" disabled={busy === d.id || notebooks.length === 0} aria-label={t("노트북으로 옮기기")}
                 onChange={(e) => e.target.value && void act(d.id, () => api.moveDocument(d.id, e.target.value))}
-                className="h-8 max-w-40 rounded-md border border-line bg-surface px-2 text-meta">
+                className="h-8 max-w-40 rounded-lg bg-sunken px-2 text-meta">
                 <option value="">{t("노트북으로 옮기기")}</option>
                 {notebooks.map((n) => <option key={n.id} value={n.id}>{n.name}</option>)}
               </select>

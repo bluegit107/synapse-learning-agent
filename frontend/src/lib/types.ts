@@ -132,6 +132,7 @@ export interface CollectionOut {
   name: string;
   position: number;
   doc_count: number;
+  icon?: string | null; // 라인 아이콘(0040) — 없으면 lib/notebook-icon이 이름으로 고른다
 }
 
 export interface SectionNodeOut {
@@ -615,6 +616,7 @@ export interface Task {
   checklist: ChecklistItem[];
   recurrence: Recurrence | null;
   milestone_id: string | null;
+  collection_id?: string | null; // 과목(노트북, 0039) — 마일스톤에 걸면 그 마일스톤의 과목
   source: TaskLink | null;
   entity: TaskLink | null;
   completed_at: string | null;
@@ -633,8 +635,10 @@ export interface Milestone {
   title: string;
   kind: MilestoneKind;
   date: string;
+  start_time?: string | null; // HH:MM — 스터디·동아리처럼 시각이 있는 일정(0039)
   notes: string | null;
   source_ids: string[];
+  collection_id?: string | null; // 과목(노트북, 0039)
   task_total: number;
   task_done: number;
 }
@@ -804,6 +808,7 @@ export interface TranscriptSegmentOut {
   page: number | null;              // 이 조각이 가리키는 쪽(1-기준)
   source_id?: string | null;        // 그 쪽의 자료(0031 — 이전 조각은 녹음의 자료)
   page_by?: "speech" | "view" | null; // speech = 말 내용으로 찾은 쪽 · view = 학생이 보던 쪽
+  lang?: "ko" | "en" | "mixed" | null; // 글자 비율로 본 조각 언어(12-03)
 }
 
 export interface RecordingOut {
@@ -876,6 +881,8 @@ export interface QuizItemOut {
   choices: string[];
   answer_index: number;
   explanation: string;
+  rationales?: string[]; // 보기마다 맞고 틀린 이유(0041) — 예전 문항은 빈 목록
+  hint?: string | null;
   source_id: string;
   page: number | null;
   reused: boolean;
@@ -972,10 +979,20 @@ export interface ClassSlot {
   weekday: number;
   start: string;
   end: string;
+  location?: string | null;
+  professor?: string | null;
+}
+
+/** 에브리타임식 수업 하나(0039) — 노트북 + 요일·시각 여러 칸. collection_id가 없으면 name으로 노트북을 만든다. */
+export interface CourseIn {
+  collection_id?: string | null;
+  name?: string | null;
+  professor?: string | null;
+  times: { weekday: number; start: string; end: string; location?: string | null }[];
 }
 
 // --- 스튜디오 결과물(alembic 0037, -7) — 줄은 인용 검증 통과분, 오디오 연결 말만 근거 없음 ---
-export type StudioDocKind = "guide" | "briefing" | "infographic" | "audio" | "video";
+export type StudioDocKind = "guide" | "briefing" | "infographic" | "audio" | "video" | "slides";
 export interface StudioLineOut {
   text: string;
   label: string | null;
@@ -991,6 +1008,18 @@ export interface StudioDocOut {
   created_at: string;
   dropped: number;
   sections?: { heading: string; lines: StudioLineOut[] }[] | null;
+  audio_seconds?: number | null;   // 합성한 mp3 길이(오디오 개요) — 없으면 브라우저 음성으로 읽는다
+  audio_starts?: number[] | null;  // 대사 줄마다(영상은 장마다) 시작 초
+  slide_count?: number | null;     // 슬라이드·영상 — 장 수(그림은 /studio/{id}/slides/{n})
+  slides?: StudioSlide[] | null;
+  assets?: string[];               // deck.pdf · deck.pptx · video.mp4
+}
+
+export interface StudioSlide {
+  layout: "title" | "agenda" | "summary" | "bullets" | "flow" | "compare" | "stat";
+  heading: string;
+  narration?: string;
+  points: { text: string; label?: string | null }[];
 }
 
 // --- 관리 화면(-8, 읽기 전용) — 이메일은 가려서 온다 ---

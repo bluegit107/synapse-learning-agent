@@ -113,3 +113,36 @@ def test_sessions_remember_where_they_were_asked(db, lecture_nb):
     lobby = run_log.list_sessions(db, user.id, scope="lobby")
     notebook = run_log.list_sessions(db, user.id, scope="notebook", collection_id=nb.id)
     assert len(lobby) == 1 and len(notebook) == 1 and lobby[0].id != notebook[0].id
+
+
+@pytest.mark.db
+def test_extract_rechecks_service_budget_between_windows(db, lecture_nb, monkeypatch):
+    """긴 녹음은 창이 여럿 — 도중에 서비스 하루 상한에 닿으면 남은 창은 부르지 않는다."""
+    from decimal import Decimal
+
+    from sqlalchemy import func, select
+
+    from app.agents.usage import UsageLimitError
+    from app.config import get_settings
+    from app.models import LLMCall
+
+    user, _nb, rec = lecture_nb
+    r = rec(27, ["가" * 5000 for _ in range(5)])          # 창 3개(test_windows_and_quote_check)
+    spent = float(db.scalar(select(func.coalesce(func.sum(LLMCall.cost_usd), 0)).where(
+        LLMCall.created_at >= datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0))) or 0)
+    monkeypatch.setattr(get_settings(), "global_daily_usd", spent + 1.0)
+    inner, calls = HeuristicMockLLMProvider(), []
+
+    class Pricey:              # 한 번 부를 때마다 하루 상한을 넘기는 비용을 남긴다
+        model = "mock"
+
+        def structured(self, *a, **kw):
+            calls.append(1)
+            db.add(LLMCall(user_id=user.id, agent="x", purpose="x", model="m", ok=True, cost_usd=Decimal(2)))
+            return inner.structured(*a, **kw)
+
+    with pytest.raises(UsageLimitError):
+        course_info.extract_recording(db, user.id, r.id, llm=Pricey())
+    assert len(calls) == 1
+    db.refresh(r)
+    assert r.course_info_at is None

@@ -204,13 +204,14 @@ def main() -> int:
     section("질문하기 (인용 검증 I1)")
     for q in QUESTIONS:
         t = time.time()
-        r = c.post("/qa", json={"question": q})
+        r = c.post("/assistant", json={"question": q})   # 옛 /qa는 없어졌다 — 같은 인용 검증을 도우미가 한다
         if r.status_code != 200:
             print(f"  Q: {q}\n     → HTTP {r.status_code} {r.text[:200]}")
             continue
         a = r.json()
         print(f"  Q: {q}  ({time.time() - t:.1f}s)")
-        print(f"     grounded={a['grounded']} 인용={len(a['citations'])} 탈락={a['rejected_count']}")
+        print(f"     grounded={a['grounded']} 문장={len(a['claims'])} 출처={len(a['sources'])} 탈락={a['rejected_count']} "
+              f"걸음={a['steps']} 멈춤={a['stop_reason']}")
         print(f"     A: {a['answer'][:300]}")
 
     section("노드군 세션 → 복습")

@@ -8,6 +8,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/icon";
+import { MathText } from "@/components/math-text";
 import { tk, useT } from "@/i18n";
 import type { T } from "@/i18n";
 import { api } from "@/lib/api";
@@ -249,7 +250,7 @@ export function CardSession({ spec, onExit, active = true }: { spec: CardSession
       </div>
 
       <div className="review-card">
-        <p className="review-question">{current.question}</p>
+        {isMcq && <p className="review-question"><MathText text={current.question} /></p>}
         {current.display_translation && (
           <div>
             <button type="button" className="btn btn-ghost" onClick={() => setShowTranslation((v) => !v)}>
@@ -283,17 +284,27 @@ export function CardSession({ spec, onExit, active = true }: { spec: CardSession
                 <li key={i}>
                   <button type="button" className={cls} onClick={() => pick(i)} disabled={revealed}>
                     <span className="mcq-key">{i + 1}</span>
-                    <span>{opt}</span>
+                    <MathText text={opt} />
                   </button>
                 </li>
               );
             })}
           </ol>
-        ) : revealed ? (
-          <div className="review-answer">{current.answer}</div>
         ) : (
-          <button className="btn review-reveal" type="button" onClick={() => setRevealed(true)}>
-            {t("답 보기")} <kbd>Space</kbd>
+          // 뒤집는 카드(11-30, NotebookLM 비교) — 앞면 질문, 누르거나 Space로 뒤집으면 답. 카드가 바뀌면 key로 새로 그려 앞면부터(다음 답이 비치지 않게)
+          <button key={`flip-${current.id}`} type="button" onClick={() => setRevealed(true)} disabled={revealed} aria-label={revealed ? undefined : t("답 보기")}
+            className="grid w-full cursor-pointer border-0 bg-transparent p-0 text-left [perspective:1400px] disabled:cursor-default">
+            <span className={cn("grid [grid-area:1/1] transition-transform duration-500 ease-soft [transform-style:preserve-3d] motion-reduce:transition-none",
+              revealed && "[transform:rotateY(180deg)]")}>
+              <span className="flex min-h-48 flex-col items-center justify-center gap-4 rounded-xl bg-sunken px-6 py-8 text-center [grid-area:1/1] [backface-visibility:hidden]">
+                <span className="review-question"><MathText text={current.question} /></span>
+                <span className="text-micro text-ink-faint">{t("눌러서 뒤집기")} <kbd>Space</kbd></span>
+              </span>
+              <span className="flex min-h-48 flex-col items-center justify-center gap-3 rounded-xl bg-sunken px-6 py-8 text-center [grid-area:1/1] [backface-visibility:hidden] [transform:rotateY(180deg)]">
+                <span className="text-micro text-ink-faint"><MathText text={current.question} /></span>
+                <span className="text-[17px] leading-relaxed text-ink"><MathText text={current.answer} /></span>
+              </span>
+            </span>
           </button>
         )}
 
@@ -358,13 +369,13 @@ function CardFeedback({ card }: { card: CardDue }) {
       {(["up", "down"] as const).map((v) => (
         <button key={v} type="button" aria-pressed={vote === v} title={v === "up" ? t("도움이 됐어요") : t("별로예요")}
           onClick={() => send(vote === v ? null : v)}
-          className={cn("grid size-8 place-items-center rounded-md border border-line hover:bg-sunken", vote === v && "bg-sunken text-ink")}>
+          className={cn("grid size-8 place-items-center rounded-md bg-sunken hover:bg-line", vote === v && "bg-ink text-surface hover:bg-ink")}>
           <Icon name={v === "up" ? "thumbs-up" : "thumbs-down"} size={15} />
         </button>
       ))}
       {vote === "down" && REASONS.map(([r, label]) => (
         <button key={r} type="button" aria-pressed={reason === r} onClick={() => send("down", reason === r ? null : r)}
-          className={cn("h-7 rounded-full border border-line px-2.5 hover:bg-sunken", reason === r && "bg-sunken text-ink")}>
+          className={cn("h-7 rounded-full bg-sunken px-2.5 hover:bg-line", reason === r && "bg-ink text-surface hover:bg-ink")}>
           {t(label)}
         </button>
       ))}

@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from app.core.concept_map import LANG_NAMES
+from app.core.guard import DATA_RULE
 from app.core.tools import clean_general
 from app.schemas import ConceptExplainGen
 
@@ -76,3 +77,6 @@ def tidy(out: ConceptExplainGen) -> tuple[list[tuple[str, list[int]]], list[str]
     keep = general[:MAX_GENERAL]
     dropped += [(g, "general_cap") for g in general[MAX_GENERAL:]]
     return docs, keep, dropped
+
+# 믿을 수 없는 글 속 지시는 데이터(core/guard, 12-04)
+SYSTEM_PROMPT = SYSTEM_PROMPT + DATA_RULE

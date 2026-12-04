@@ -20,6 +20,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from app.core.guard import DATA_RULE
 from app.core.skeleton import LANG_NAMES, AtomItem
 
 # --- L1: 에이전트(LLM) — 무엇이 학습할 표현인가, 뜻·용법 ----------------------------------------------------------
@@ -206,3 +207,6 @@ def verify(out: ExpressionsOut, atoms: list[AtomItem], *, max_units: int = 8, ma
     for it in items:
         it.unit = remap[it.unit]
     return VerifiedExpressions(out.summary.strip(), [units[u] for u in used], items, dropped)
+
+# 믿을 수 없는 글 속 지시는 데이터(core/guard, 12-04)
+SYSTEM_PROMPT = SYSTEM_PROMPT + DATA_RULE

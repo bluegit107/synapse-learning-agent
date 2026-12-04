@@ -44,7 +44,9 @@ services:
       MOCK_MODE: ${MOCK_MODE:-1}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set in deploy.env (start.bat generates one)}
-      ENVIRONMENT: ${ENVIRONMENT:-development}
+      # 빠뜨리면 production — 예전 기본(development)은 env 하나를 잊으면 이용 코드 게이트가 꺼진 채 배포됐다.
+      # production은 MOCK_MODE=1·약한 JWT_SECRET이면 기동을 거부하니 잊은 경우 조용히 열리지 않고 멈춘다
+      ENVIRONMENT: ${ENVIRONMENT:-production}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3001}
     ports: ["127.0.0.1:8000:8000"]
     volumes: ["storage:/data/storage"]
@@ -55,6 +57,7 @@ services:
       context: ./frontend
       args:
         NEXT_PUBLIC_API_BASE: ${NEXT_PUBLIC_API_BASE:-http://localhost:8000}
+        NEXT_PUBLIC_OPERATOR_CONTACT: ${NEXT_PUBLIC_OPERATOR_CONTACT:-}   # 개인정보 안내 문의처 — 빌드 때 굳는다
     depends_on:
       backend: {condition: service_healthy}
     ports: ["127.0.0.1:3001:3001"]

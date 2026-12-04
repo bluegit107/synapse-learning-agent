@@ -11,6 +11,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from app.core.guard import DATA_RULE
 from app.core.skeleton import appears, norm, spaced
 
 SYSTEM_PROMPT = (
@@ -88,3 +89,6 @@ def brief(profile: dict | None, *, glossary: int = 12) -> str:
     if terms:
         lines.append("용어(문서의 뜻으로 쓴다): " + "; ".join(terms))
     return "\n\n## 문서 프로필\n" + "\n".join(re.sub(r"\s+", " ", ln).strip() for ln in lines)
+
+# 믿을 수 없는 글 속 지시는 데이터(core/guard, 12-04)
+SYSTEM_PROMPT = SYSTEM_PROMPT + DATA_RULE

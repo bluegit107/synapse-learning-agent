@@ -14,6 +14,7 @@ import { LearnHead } from "@/components/app/learn-head";
 import { NotebookCurriculum } from "@/components/reader/learning-map";
 import { NotebookChat } from "@/components/app/notebook-chat";
 import { NotebookReader } from "@/components/app/notebook-reader";
+import { NotebookMindmap } from "@/components/app/notebook-mindmap";
 import { quizOutput, Studio, STUDIO_ICON, StudioView, type StudioOutput } from "@/components/app/studio";
 import { Icon } from "@/components/icon";
 import { CardSession, type CardSessionSpec } from "@/components/review/card-session";
@@ -35,7 +36,8 @@ type Opened =
   | { key: string; kind: "recording"; title: string; rec: RecordingOut; focus: { tMs: number; nonce: number } | null }
   | { key: string; kind: "output"; title: string; output: StudioOutput }
   | { key: string; kind: "doc"; title: string; docId: string }   // 자료 처리·정보(옛 /documents/[id]) — 확인·취소·유형·목차·지우기
-  | { key: string; kind: "cards"; title: string; spec: NonNullable<CardSessionSpec> };   // 카드 복습 — 근거를 보고 돌아와도 그 카드에 그대로
+  | { key: string; kind: "cards"; title: string; spec: NonNullable<CardSessionSpec> }   // 카드 복습 — 근거를 보고 돌아와도 그 카드에 그대로
+  | { key: string; kind: "mindmap"; title: string };   // 노트북 마인드맵(스튜디오) — 노트북 전체 한 나무
 const MAX_OPENED = 8;
 // 전사 재생(×1·5·20)은 자동 메모를 지난 강의로 시험하는 개발 도구다 — 소리를 틀지 않아 사용자에게는 뜻 모를 단추였다(2026-11-17). 운영 빌드에서는 숨긴다
 const DEV_REPLAY = process.env.NODE_ENV !== "production";
@@ -277,7 +279,7 @@ export function Notebook({ id }: { id: string }) {
   };
   const recBtn = rec.status === "idle" || rec.status === "error" ? (
     <button type="button" onClick={() => col && recordingOk() && void rec.start({ collectionId: id, notebookName: col.name, sourceId: docId })}
-      className="mr-1 flex h-9 items-center gap-1.5 rounded-full border border-line px-3 text-ui text-state-weak hover:bg-state-weak/10">
+      className="mr-1 flex h-9 items-center gap-1.5 rounded-full bg-sunken px-3 text-ui text-state-weak hover:bg-state-weak/10">
       <Icon name="mic" size={15} /> {t("녹음")}
     </button>
   ) : recordingHere ? (
@@ -307,7 +309,7 @@ export function Notebook({ id }: { id: string }) {
       />
       <div className="flex min-h-0 flex-1 gap-3 bg-paper p-3">
         {panels.left && (
-          <aside data-ui className="flex w-64 flex-none flex-col overflow-hidden rounded-[14px] border border-line bg-surface">
+          <aside data-ui className="flex w-64 flex-none flex-col overflow-hidden rounded-[20px] bg-surface">
             <div className="flex items-center justify-between px-3 pt-3 pb-1">
               <span className="text-micro font-semibold text-ink-faint">{t("자료")}</span>
               <span className="flex items-center gap-0.5">
@@ -323,7 +325,7 @@ export function Notebook({ id }: { id: string }) {
               <input ref={fileRef} type="file" multiple hidden accept=".pdf,.docx,.txt,.md" onChange={(e) => void upload(e.target.files)} />
             </div>
             {uploadErrors.length > 0 && (
-              <div role="alert" className="mx-2 mb-2 flex items-start gap-1.5 rounded-md border border-line bg-surface px-2 py-1.5 text-meta">
+              <div role="alert" className="mx-2 mb-2 flex items-start gap-1.5 rounded-lg bg-sunken px-2 py-1.5 text-meta">
                 <ul className="error-text min-w-0 flex-1 space-y-0.5">{uploadErrors.map((m) => <li key={m}>{m}</li>)}</ul>
                 <button type="button" onClick={() => setUploadErrors([])} aria-label={t("닫기")} className="text-ink-muted hover:text-ink"><Icon name="x" size={13} /></button>
               </div>
@@ -358,7 +360,7 @@ export function Notebook({ id }: { id: string }) {
           </aside>
         )}
 
-        <section className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-[14px] border border-line bg-surface">
+        <section className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-[20px] bg-surface">
           <div data-ui className="flex h-11 flex-none items-center gap-1 border-b border-line px-2">
             <div role="tablist" className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
               {([
@@ -377,7 +379,7 @@ export function Notebook({ id }: { id: string }) {
                 <span key={o.key} role="tab" aria-selected={active === o.key}
                   className={cn("group flex h-8 max-w-48 flex-none items-center rounded-md pl-2.5 text-ui", active === o.key ? "bg-sunken text-ink" : "text-ink-muted hover:text-ink")}>
                   <button type="button" onClick={() => setActive(o.key)} className="flex min-w-0 items-center gap-1.5" title={o.title}>
-                    <Icon name={o.kind === "recording" ? "mic" : o.kind === "doc" ? "file" : o.kind === "cards" ? "chart" : STUDIO_ICON[o.output.kind]} size={14} />
+                    <Icon name={o.kind === "recording" ? "mic" : o.kind === "doc" ? "file" : o.kind === "cards" ? "chart" : o.kind === "mindmap" ? STUDIO_ICON.mindmap : STUDIO_ICON[o.output.kind]} size={14} />
                     <span className="truncate">{o.kind === "doc" ? (mine.find((m) => m.id === o.docId)?.filename ?? o.title) : o.title}</span>
                   </button>
                   <button type="button" onClick={() => close(o.key)} aria-label={t("닫기")} title={t("닫기")}
@@ -389,10 +391,10 @@ export function Notebook({ id }: { id: string }) {
             </div>
             {/* 보기·자료 고르기는 늘 탭 줄 오른쪽 한 곳(학습 지도·관계망·학습 현황 같은 자리) — 개념 패널이 열려도 가리지 않는다 */}
             {active === "learn" && (
-              <div data-ui role="tablist" aria-label={t("보기")} className="flex h-8 flex-none items-center rounded-md border border-line p-0.5">
+              <div data-ui role="tablist" aria-label={t("보기")} className="flex h-8 flex-none items-center rounded-md bg-sunken p-0.5">
                 {([["map", "timeline", tk("순서")], ["graph", "graph", tk("관계망")]] as const).map(([v, icon, label]) => (
                   <button key={v} type="button" role="tab" aria-selected={learnView === v} onClick={() => setLearnView(v)} title={t(label)}
-                    className={cn("flex h-full items-center gap-1.5 rounded-sm px-2 text-meta", learnView === v ? "bg-sunken text-ink" : "text-ink-muted hover:text-ink")}>
+                    className={cn("flex h-full items-center gap-1.5 rounded-sm px-2 text-meta", learnView === v ? "bg-surface text-ink shadow-[0_1px_3px_rgb(0_0_0/0.08)]" : "text-ink-muted hover:text-ink")}>
                     <Icon name={icon} size={13} /> <span className="hidden xl:inline">{t(label)}</span>
                   </button>
                 ))}
@@ -407,7 +409,7 @@ export function Notebook({ id }: { id: string }) {
                   setNetAll(false);
                 }}
                 disabled={readyDocs.length < 2 && !(active === "learn" && learnView === "graph")}
-                className="h-8 max-w-40 flex-none truncate rounded-md border border-line bg-surface px-2 text-meta text-ink disabled:opacity-100 xl:max-w-56">
+                className="h-8 max-w-40 flex-none truncate rounded-lg bg-sunken px-2 text-meta text-ink disabled:opacity-100 xl:max-w-56">
                 {active === "learn" && learnView === "graph" && <option value="">{t("모든 자료")}</option>}
                 {readyDocs.map((d) => <option key={d.id} value={d.id}>{d.filename.replace(/\.[^.]+$/, "")}</option>)}
               </select>
@@ -426,7 +428,7 @@ export function Notebook({ id }: { id: string }) {
                         {doc.status === "awaiting_confirmation" ? t("확인 대기") : doc.status === "failed" ? t("처리 실패") : t("처리 중")}
                       </span>
                       <button type="button" onClick={() => openDocTab(doc.id, doc.filename)}
-                        className="ml-auto rounded-md border border-line px-2.5 py-1 text-meta text-ink hover:bg-sunken">
+                        className="ml-auto rounded-md bg-sunken px-2.5 py-1 text-meta text-ink hover:bg-line">
                         {doc.status === "awaiting_confirmation" ? t("처리 확인") : t("자료 정보")}
                       </button>
                     </div>
@@ -498,6 +500,8 @@ export function Notebook({ id }: { id: string }) {
                       <CardSession spec={o.spec} active={active === o.key} onExit={() => close(o.key)} />
                     </div>
                   </div>
+                ) : o.kind === "mindmap" ? (
+                  <NotebookMindmap notebookId={id} notebookName={col?.name ?? ""} onOpenSource={(sid, p) => openDoc(sid, p)} />
                 ) : o.kind === "recording" ? (
                   <RecordingView rec={o.rec} focus={o.focus} onOpenPage={(sid, p) => openDoc(sid, p)}
                     canReplay={DEV_REPLAY && rec.status === "idle" && !!o.rec.source_id && o.rec.segments.length > 0}
@@ -518,7 +522,7 @@ export function Notebook({ id }: { id: string }) {
         </section>
 
         {panels.right && (
-          <aside className="flex w-[380px] flex-none flex-col overflow-hidden rounded-[14px] border border-line bg-surface">
+          <aside className="flex w-[380px] flex-none flex-col overflow-hidden rounded-[20px] bg-surface">
             <div data-ui className="flex h-11 flex-none items-center gap-1 border-b border-line px-2">
               {(["chat", "studio"] as const).map((k) => (
                 <button key={k} type="button" onClick={() => setRight(k)}
@@ -534,7 +538,7 @@ export function Notebook({ id }: { id: string }) {
             ) : (
               <Studio notebookId={id} refreshKey={studioKey}
                 onOpen={openOutput}
-                onMindmap={() => openLearn("graph")} />
+                onMindmap={() => open({ key: "mindmap", kind: "mindmap", title: t("마인드맵") })} />
             )}
           </aside>
         )}
@@ -554,7 +558,7 @@ function LiveTranscript({ segments, pending }: { segments: TranscriptSegmentOut[
     if (el && stick.current) el.scrollTop = el.scrollHeight;
   }, [segments.length]);
   return (
-    <section aria-label={t("실시간 전사")} className="mb-2 rounded-lg border border-line bg-paper">
+    <section aria-label={t("실시간 전사")} className="mb-2 rounded-lg bg-paper">
       <div className="flex items-center gap-1.5 px-2 pt-1.5 text-micro font-semibold text-state-weak">
         <span className="size-1.5 animate-pulse rounded-full bg-state-weak" aria-hidden /> {t("실시간 전사")}
         {pending > 0 && <span className="ml-auto font-normal text-ink-faint">{t("전사 중…")}</span>}
@@ -653,7 +657,7 @@ function WeekGroups({ docs, active, onOpen, onManage, onChanged }: {
                   <Icon name="calendar" size={13} />
                 </button>
                 {picking === d.id && (
-                  <div role="menu" className="absolute top-7 right-0 z-30 w-48 rounded-md border border-line bg-surface p-2 shadow-[0_8px_24px_rgb(0_0_0/0.1)]">
+                  <div role="menu" className="absolute top-7 right-0 z-30 w-48 rounded-xl bg-surface p-2 shadow-[0_8px_24px_rgb(0_0_0/0.1)]">
                     <div className="grid grid-cols-4 gap-1">
                       {Array.from({ length: 16 }, (_, i) => i + 1).map((w) => (
                         <button key={w} type="button" onClick={() => void setWeek(d, w)}
@@ -688,7 +692,7 @@ function ImportLoose({ docs, onPick }: { docs: SourceDocumentOut[]; onPick: (id:
         <Icon name="inbox" size={15} />
       </button>
       {open && (
-        <div className="absolute top-8 right-0 z-20 max-h-72 w-60 overflow-y-auto rounded-md border border-line bg-surface p-1 shadow-[0_8px_24px_rgb(0_0_0/0.1)]">
+        <div className="absolute top-8 right-0 z-20 max-h-72 w-60 overflow-y-auto rounded-xl bg-surface p-1 shadow-[0_8px_24px_rgb(0_0_0/0.1)]">
           {docs.map((d) => (
             <button key={d.id} type="button" onClick={() => void onPick(d.id).then(() => setOpen(false))}
               className="block w-full truncate rounded-sm px-2 py-1.5 text-left text-meta hover:bg-sunken">{d.filename}</button>
@@ -721,6 +725,15 @@ function RecordingView({ rec, onOpenPage, canReplay, onReplay, focus }: {
     if (!hit) return;
     box.current?.querySelector(`[data-seg="${hit.id}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" });
   }, [hit, focus?.nonce]);
+  // 언어(12-03) — 조각마다 EN·KO·섞임 표시, 언어로 거르기, 영어(섞인) 조각은 누를 때만 한국어로(저장 안 함, 몇 원)
+  const [langFilter, setLangFilter] = useState<"all" | "en" | "ko">("all");
+  const [ko, setKo] = useState<Record<number, string | "…" | "error">>({});
+  const counts = { en: rec.segments.filter((s) => s.lang === "en" || s.lang === "mixed").length, ko: rec.segments.filter((s) => s.lang === "ko").length };
+  const shown = rec.segments.filter((s) => langFilter === "all" || (langFilter === "ko" ? s.lang === "ko" : s.lang === "en" || s.lang === "mixed"));
+  const translate = (seq: number) => {
+    setKo((m) => ({ ...m, [seq]: "…" }));
+    api.translateSegment(rec.id, seq).then((r) => setKo((m) => ({ ...m, [seq]: r.text })), () => setKo((m) => ({ ...m, [seq]: "error" })));
+  };
   return (
     <div ref={box} data-ui className="h-full overflow-y-auto">
       <div className="mx-auto max-w-reading px-6 py-8">
@@ -733,18 +746,38 @@ function RecordingView({ rec, onOpenPage, canReplay, onReplay, focus }: {
             <span className="mr-1 text-meta text-ink-muted"><Icon name="play" size={13} /> {t("수업처럼 재생")}</span>
             {[1, 5, 20].map((x) => (
               <button key={x} type="button" onClick={() => onReplay(x)}
-                className="rounded-md border border-line px-2.5 py-1 text-meta tabular-nums hover:bg-sunken">×{x}</button>
+                className="rounded-md bg-sunken px-2.5 py-1 text-meta tabular-nums hover:bg-line">×{x}</button>
             ))}
           </div>
         )}
         {rec.segments.length === 0 && <p className="hint">{t("전사된 내용이 없어요.")}</p>}
+        {counts.en > 0 && counts.ko > 0 && (
+          <div className="mb-5 flex items-center gap-1.5 text-meta">
+            {([["all", t("전체")], ["en", t("영어 {n}", { n: counts.en })], ["ko", t("한국어 {n}", { n: counts.ko })]] as const).map(([k, label]) => (
+              <button key={k} type="button" onClick={() => setLangFilter(k)}
+                className={cn("rounded-full px-3 py-1", langFilter === k ? "bg-ink text-surface" : "bg-sunken text-ink-muted hover:text-ink")}>{label}</button>
+            ))}
+          </div>
+        )}
         <ol className="flex flex-col gap-3">
-          {rec.segments.map((s) => (
+          {shown.map((s) => (
             <li key={s.id} data-seg={s.id}
               className={cn("flex gap-3 rounded-md transition-colors duration-(--dur-slow)", hit?.id === s.id && "-mx-2 bg-accent-soft/50 px-2 py-1")}>
-              <span className="w-12 flex-none pt-0.5 text-meta text-ink-faint tabular-nums">{formatClock(s.t_start_ms)}</span>
+              <span className="w-12 flex-none pt-0.5 text-meta text-ink-faint tabular-nums">
+                {formatClock(s.t_start_ms)}
+                {s.lang && <span className="mt-1 block text-[10px] font-semibold tracking-wide text-ink-faint">{s.lang === "mixed" ? t("섞임") : s.lang.toUpperCase()}</span>}
+              </span>
               <p className="m-0 flex-1 text-body text-ink">
                 {s.text}
+                {(s.lang === "en" || s.lang === "mixed") && !ko[s.seq] && (
+                  <button type="button" onClick={() => translate(s.seq)}
+                    className="ml-2 rounded-sm bg-sunken px-1.5 py-0.5 align-middle text-micro text-ink-muted hover:text-ink">{t("한국어로")}</button>
+                )}
+                {ko[s.seq] && (
+                  <span className="mt-1.5 block rounded-md bg-sunken px-2.5 py-1.5 text-meta text-ink-muted">
+                    {ko[s.seq] === "…" ? t("옮기는 중...") : ko[s.seq] === "error" ? t("옮기지 못했어요.") : ko[s.seq]}
+                  </span>
+                )}
                 {s.page && (s.source_id ?? rec.source_id) && (
                   <button type="button" onClick={() => onOpenPage((s.source_id ?? rec.source_id)!, s.page!)}
                     className="ml-2 rounded-sm bg-sunken px-1.5 py-0.5 align-middle text-micro text-ink-muted hover:text-ink">p.{s.page}</button>

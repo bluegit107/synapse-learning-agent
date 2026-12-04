@@ -1,12 +1,10 @@
-"""임베딩·재랭킹 프로바이더 — OpenRouter 매니지드 단일 경로.
+"""임베딩 프로바이더 — OpenRouter 매니지드 단일 경로. 재랭커는 2026-11-16에 지웠다(0051).
 
 (로컬 런타임 우선)은 으로 대체됐다. 상용 서비스는 BYOK를 하지 않는다는
 교수 가이드에 따라, 로컬 임베딩(Ollama)·재랭킹(llama.cpp)을 기본 경로에서 뺐다.
-지금은 OpenRouter 하나(`OPENROUTER_API_KEY`)로 LLM·임베딩·재랭킹이 전부 된다.
+지금은 OpenRouter 하나(`OPENROUTER_API_KEY`)로 LLM·임베딩이 전부 된다.
 
   - 임베딩: OpenRouter `/api/embeddings` (모델 bge-m3, 1024차원 dense). OpenAI 호환 스키마.
-  - 재랭킹: OpenRouter `/api/rerank`. BGE 계열 리랭커는 OpenRouter에 없어 모델 자체가
-    바뀐다(기본값 `cohere/rerank-v3.5` —, 참조).
   - sparse: 이전과 동일하게 Postgres tsvector(GIN)로 처리한다. OpenRouter 임베딩도 dense만
     반환하므로(OpenAI 호환 스키마 밖) 이 결정(원안)은 그대로 유지된다.
 

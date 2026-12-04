@@ -115,3 +115,24 @@ def test_card_feedback_and_quality_measures(db, client):
     client.post(f"/cards/{c2.id}/feedback", json={"vote": None}, headers=h)   # 지우기
     db.expire_all()
     assert db.get(type(c2), c2.id).feedback is None and db.get(type(c2), c2.id).feedback_reason is None
+
+
+def test_anki_export_is_owner_only_and_scoped(db, client):
+    """Anki 내보내기(11-30) — 그 노트북 카드만 덱에, 수식은 MathJax 표기로, 남의 노트북은 404."""
+    import sqlite3
+    import tempfile
+    import zipfile
+    from io import BytesIO
+    from pathlib import Path
+    h, me = _login(client, db)
+    col, _, _, _, _, (c1, _, _) = _library(db, me)
+    c1.question = "$x^2$의 도함수는?"
+    db.commit()
+    r = client.get(f"/cards/export/anki?collection={col.id}", headers=h)
+    assert r.status_code == 200 and r.headers["x-card-count"] == "2"
+    with zipfile.ZipFile(BytesIO(r.content)) as z, tempfile.TemporaryDirectory() as d:
+        z.extract("collection.anki2", d)
+        flds = [row[0] for row in sqlite3.connect(Path(d) / "collection.anki2").execute("select flds from notes")]
+    assert len(flds) == 2 and any(r"\(x^2\)" in f for f in flds) and all("os.pdf" in f for f in flds)
+    h2, _ = _login(client, db)
+    assert client.get(f"/cards/export/anki?collection={col.id}", headers=h2).status_code == 404

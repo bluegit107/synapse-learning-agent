@@ -104,7 +104,7 @@ export function MockExamPlayer({ examId, onOpenSource, onDone }: {
         <h2 className="min-w-0 flex-1 font-serif text-title">{exam.title}</h2>
         {phase === "solve" && mm && <span className={cn("text-ui font-semibold tabular-nums", (left ?? 0) < 300 && "text-state-weak")}>{mm}</span>}
         <button type="button" onClick={() => window.print()} aria-label={t("인쇄")} title={t("인쇄")}
-          className="mock-noprint grid size-8 place-items-center rounded-md border border-line hover:bg-sunken"><Icon name="file" size={15} /></button>
+          className="mock-noprint grid size-8 place-items-center rounded-md bg-sunken hover:bg-line"><Icon name="file" size={15} /></button>
         <p className="w-full text-meta text-ink-muted">
           {t("문항 {n}", { n: items.length })} · {t(KIND_LABEL.mcq)} {s.mcq}% · {t(KIND_LABEL.short)} {s.short}% · {t(KIND_LABEL.essay)} {s.essay}% · {t(DIFF_LABEL[s.difficulty])}
           {exam.from_past && ` · ${t("족보 반영")}`}
@@ -118,7 +118,7 @@ export function MockExamPlayer({ examId, onOpenSource, onDone }: {
       </header>
 
       {phase === "done" && result && (
-        <section data-ui className="mock-noprint mb-6 flex flex-wrap items-center gap-3 rounded-xl border border-line bg-surface p-4">
+        <section data-ui className="mock-noprint mb-6 flex flex-wrap items-center gap-3 rounded-[20px] bg-surface p-4">
           <span className="text-heading font-semibold tabular-nums">{Math.round(result.score * 10) / 10} / {result.total}</span>
           {wrong.length > 0 && (
             <button type="button" onClick={() => void review()} className="ml-auto rounded-md bg-accent px-3 py-1.5 text-meta text-on-accent">
@@ -134,7 +134,7 @@ export function MockExamPlayer({ examId, onOpenSource, onDone }: {
           const grading = phase !== "solve";
           const got = scoreOf(it);
           return (
-            <li key={it.id} className={cn("rounded-xl border border-line bg-surface p-4", grading && (got >= 1 ? "border-state-mastered/50" : got > 0 ? "border-state-due/50" : "border-state-weak/50"))}>
+            <li key={it.id} className={cn("rounded-[20px] bg-surface p-4", grading && (got >= 1 ? "border-2 border-state-mastered/50" : got > 0 ? "border-2 border-state-due/50" : "border-2 border-state-weak/50"))}>
               <div className="mb-2 flex items-start gap-2">
                 <span className="text-ui font-semibold tabular-nums">{i + 1}.</span>
                 <p className="min-w-0 flex-1 whitespace-pre-wrap text-body">{it.question}</p>
@@ -153,11 +153,11 @@ export function MockExamPlayer({ examId, onOpenSource, onDone }: {
               )}
               {it.kind === "short" && (
                 <input value={text[it.id] ?? ""} disabled={grading} onChange={(e) => setText((x) => ({ ...x, [it.id]: e.target.value }))}
-                  className="ml-6 w-[calc(100%-1.5rem)] rounded-md border border-line bg-paper px-3 py-2 text-body outline-none focus:border-line-strong" />
+                  className="ml-6 w-[calc(100%-1.5rem)] rounded-lg bg-sunken px-3 py-2 text-body outline-none focus-visible:ring-2 focus-visible:ring-focus" />
               )}
               {it.kind === "essay" && (
                 <textarea value={text[it.id] ?? ""} disabled={grading} rows={5} onChange={(e) => setText((x) => ({ ...x, [it.id]: e.target.value }))}
-                  className="ml-6 w-[calc(100%-1.5rem)] resize-y rounded-md border border-line bg-paper px-3 py-2 text-body outline-none focus:border-line-strong" />
+                  className="ml-6 w-[calc(100%-1.5rem)] resize-y rounded-lg bg-sunken px-3 py-2 text-body outline-none focus-visible:ring-2 focus-visible:ring-focus" />
               )}
               {grading && (
                 <div data-ui className="mt-3 ml-6 flex flex-col gap-2 border-t border-line pt-3 text-meta">

@@ -97,6 +97,7 @@ class Collection(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
     name: Mapped[str] = mapped_column(Text)
     position: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    icon: Mapped[str | None] = mapped_column(String(32), nullable=True)   # 라인 아이콘 이름(0040) — 비우면 화면이 이름으로 고른다
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     __table_args__ = (Index("ix_collections_user_position", "user_id", "position"),)
 
@@ -253,6 +254,8 @@ class QuizItem(Base):
     choices: Mapped[list] = mapped_column(JSONB)
     answer_index: Mapped[int] = mapped_column(Integer)
     explanation: Mapped[str] = mapped_column(Text)
+    hint: Mapped[str | None] = mapped_column(Text, nullable=True)          # 풀기 전 실마리(0041)
+    rationales: Mapped[list | None] = mapped_column(JSONB, nullable=True)  # 보기마다 맞고 틀린 이유(0041)
     reused_from: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("quiz_items.id", ondelete="SET NULL"), nullable=True)
     __table_args__ = (Index("ix_quiz_items_quiz", "quiz_id", "position"),)
 
@@ -327,6 +330,8 @@ class ClassSlot(Base):
     weekday: Mapped[int] = mapped_column(SmallInteger)
     start_time: Mapped[time] = mapped_column(Time)
     end_time: Mapped[time] = mapped_column(Time)
+    location: Mapped[str | None] = mapped_column(Text, nullable=True)     # 강의실(0039, 에브리타임식)
+    professor: Mapped[str | None] = mapped_column(Text, nullable=True)    # 교수(0039)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     __table_args__ = (
         CheckConstraint("weekday BETWEEN 0 AND 6", name="ck_class_slots_weekday"),
@@ -754,11 +759,14 @@ class Milestone(Base):
     title: Mapped[str] = mapped_column(Text)
     kind: Mapped[str] = mapped_column(String(16), server_default="event")   # exam|deadline|event|goal
     date: Mapped[_Date] = mapped_column(Date)
+    start_time: Mapped[time | None] = mapped_column(Time, nullable=True)  # 스터디·동아리처럼 시각이 있는 일정(0039)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     source_ids: Mapped[list[uuid.UUID]] = mapped_column(ARRAY(PGUUID(as_uuid=True)), server_default="{}")
+    # 과목(노트북) — 어느 과목의 시험·과제·목표인가(0039). 노트북을 지우면 연결만 풀린다
+    collection_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("collections.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
-    __table_args__ = (Index("ix_milestones_user_date", "user_id", "date"),)
+    __table_args__ = (Index("ix_milestones_user_date", "user_id", "date"), Index("ix_milestones_collection", "collection_id"))
 
 
 class PlanSuggestion(Base):
@@ -797,6 +805,8 @@ class Task(Base):
     milestone_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("milestones.id", ondelete="SET NULL"), nullable=True)
     source_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("source_documents.id", ondelete="SET NULL"), nullable=True)
     entity_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("entities.id", ondelete="SET NULL"), nullable=True)
+    # 과목(노트북) — 마일스톤 없이 과목에 거는 공부·할 일(alembic 0039, 일정 탭)
+    collection_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("collections.id", ondelete="SET NULL"), nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     origin: Mapped[str] = mapped_column(String(8), server_default="user")   # user | agent(제안 승인)
     suggestion_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("plan_suggestions.id", ondelete="SET NULL"), nullable=True)
@@ -805,6 +815,7 @@ class Task(Base):
     __table_args__ = (
         Index("ix_tasks_user_status_pos", "user_id", "status", "position"),
         Index("ix_tasks_user_due", "user_id", "due_date"),
+        Index("ix_tasks_collection", "collection_id"),
     )
 
 
@@ -818,7 +829,7 @@ class AccessCode(Base):
     code_hash: Mapped[str] = mapped_column(CHAR(64), unique=True)
     hint: Mapped[str] = mapped_column(String(8))                      # 끝 4자리 — 목록에서 알아보기
     plan: Mapped[str] = mapped_column(String(16), server_default="beta")
-    note: Mapped[str | None] = mapped_column(Text, nullable=True)     # 누구에게 줬는지(사용자 피드백 메모)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)     # 누구에게 줬는지(관리자 메모)
     max_uses: Mapped[int] = mapped_column(Integer, server_default="1")
     used_count: Mapped[int] = mapped_column(Integer, server_default="0")
     grant_days: Mapped[int | None] = mapped_column(Integer, nullable=True)   # 등록한 날부터 이용 기간. NULL = 기한 없음

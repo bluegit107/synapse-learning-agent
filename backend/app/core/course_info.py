@@ -8,6 +8,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from app.core.guard import DATA_RULE
 from app.schemas import CourseItemsOut
 
 WINDOW_CHARS = 12_000
@@ -140,3 +141,6 @@ def merge_detail(old: str, new: str) -> str:
     if go and len(go & gn) / len(go) >= 0.6:
         return new[:DETAIL_CHARS]
     return f"{old} {new}"[:DETAIL_CHARS]
+
+# 믿을 수 없는 글 속 지시는 데이터(core/guard, 12-04)
+SYSTEM_PROMPT = SYSTEM_PROMPT + DATA_RULE

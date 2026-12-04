@@ -79,7 +79,7 @@ function Section({ title, info, action, children }: { title: string; info?: Reac
 }
 
 function Panel({ children, className }: { children: ReactNode; className?: string }) {
-  return <div className={cn("rounded-lg border border-line bg-surface", className)}>{children}</div>;
+  return <div className={cn("rounded-2xl bg-surface", className)}>{children}</div>;
 }
 
 function QuizButton({ onClick, label, primary = false, busy = false }: { onClick: () => void; label: string; primary?: boolean; busy?: boolean }) {
@@ -90,7 +90,7 @@ function QuizButton({ onClick, label, primary = false, busy = false }: { onClick
       disabled={busy}
       className={cn(
         "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-3 text-meta font-medium transition-colors disabled:opacity-50",
-        primary ? "bg-accent text-on-accent hover:bg-accent-hover" : "border border-line text-ink hover:bg-sunken",
+        primary ? "bg-accent text-on-accent hover:bg-accent-hover" : "bg-sunken text-ink hover:bg-line",
       )}
     >
       <Icon name="play" size={12} />
@@ -103,7 +103,7 @@ function QuizButton({ onClick, label, primary = false, busy = false }: { onClick
 function BucketBar({ b, legend = false, height = 8 }: { b: CardBucketsOut; legend?: boolean; height?: number }) {
   const t = useT();
   const parts = BUCKETS.map((k) => ({ ...k, n: b[k.key] })).filter((k) => k.n > 0);
-  // 아직 아무것도 안 배웠으면 막대 대신 글 한 줄 — 처음엔 회색 막대만 길게 줄지어 보였다(2026-11-01 사용자 피드백)
+  // 아직 아무것도 안 배웠으면 막대 대신 글 한 줄 — 처음엔 회색 막대만 길게 줄지어 보였다(2026-11-01 관리자)
   const blank = b.total === b.new;
   if (blank && !legend) {
     return <p className="text-micro text-ink-faint tabular-nums">{b.total ? t("새 카드 {n}", { n: b.total }) : t("카드 없음")}</p>;
@@ -279,7 +279,7 @@ function DocPath({ doc, start, busy }: { doc: DocumentReviewStatsOut; start: (b:
                           <div className="flex flex-wrap gap-1.5 pl-7">
                             {concepts.map((c) => (
                               <HubLink key={c.id} node={c.id} title={c.state ? t(STATE_LABEL[c.state]) : undefined}
-                                className="inline-flex items-center gap-1.5 rounded-full border border-line px-2 py-0.5 text-micro text-ink no-underline hover:bg-sunken">
+                                className="inline-flex items-center gap-1.5 rounded-full bg-sunken px-2 py-0.5 text-micro text-ink no-underline hover:bg-line">
                                 <i className="inline-block size-1.5 rounded-full" style={{ background: c.state ? STATE_COLOR[c.state] : "var(--syn-state-unlearned)" }} />
                                 {c.name}
                               </HubLink>
@@ -370,7 +370,7 @@ function ScopePicker({ scope, onChange, cols, docs, label }: {
     <DropdownMenu.Root>
       <DropdownMenu.Trigger asChild>
         <button type="button" aria-label={t("범위")}
-          className="inline-flex h-9 max-w-72 items-center gap-2 rounded-md border border-line bg-surface px-3 text-ui text-ink transition-colors hover:border-line-strong data-[state=open]:border-line-strong">
+          className="inline-flex h-9 max-w-72 items-center gap-2 rounded-lg bg-sunken px-3 text-ui text-ink transition-colors hover:bg-line data-[state=open]:border-line-strong">
           <Icon name="filter" size={14} className="shrink-0 text-ink-muted" />
           <span className="min-w-0 truncate">{label}</span>
           <Icon name="chevron-down" size={14} className="shrink-0 text-ink-muted" />
@@ -378,7 +378,7 @@ function ScopePicker({ scope, onChange, cols, docs, label }: {
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content data-ui align="end" sideOffset={6}
-          className="z-50 max-h-[min(420px,var(--radix-dropdown-menu-content-available-height))] w-64 overflow-y-auto rounded-lg border border-line bg-surface p-1 shadow-pop data-[state=open]:animate-pop-in data-[state=closed]:animate-pop-out">
+          className="z-50 max-h-[min(420px,var(--radix-dropdown-menu-content-available-height))] w-64 overflow-y-auto rounded-2xl bg-surface p-1 shadow-pop data-[state=open]:animate-pop-in data-[state=closed]:animate-pop-out">
           {item("all", t("모든 자료"), "library", { kind: "all" })}
           {cols.length > 0 && head(t("묶음"))}
           {cols.map((c) => item(`collection:${c.id}`, c.name, "folder", { kind: "collection", id: c.id }))}

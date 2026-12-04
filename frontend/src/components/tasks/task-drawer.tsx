@@ -11,7 +11,7 @@ import { InfoTip } from "@/components/info-tip";
 import { Select } from "@/components/select";
 import { tk, useI18n } from "@/i18n";
 import { api } from "@/lib/api";
-import type { Milestone, Recurrence, SourceDocumentOut, Task, TaskInput } from "@/lib/types";
+import type { CollectionOut, Milestone, Recurrence, SourceDocumentOut, Task, TaskInput } from "@/lib/types";
 import { isImportant, STATUS_LABEL, STATUSES } from "./shared";
 import { conceptHref } from "@/lib/reader-link";
 
@@ -54,6 +54,10 @@ export function TaskDrawer({ task, milestones, closing, onChange, onDelete, onCl
   const [conceptQuery, setConceptQuery] = useState("");
   const [concepts, setConcepts] = useState<{ id: string; label: string }[] | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [courses, setCourses] = useState<CollectionOut[]>([]);   // 과목 = 노트북(0039)
+  useEffect(() => {
+    api.listCollections().then(setCourses, () => setCourses([]));
+  }, []);
 
   // 다른 할 일을 열면 입력칸을 그 할 일 값으로
   const [shown, setShown] = useState(task.id);
@@ -160,6 +164,14 @@ export function TaskDrawer({ task, milestones, closing, onChange, onDelete, onCl
               <InfoTip>{t("반복하려면 마감일이 필요합니다 — 끝낸 날 기준으로 다음 회차를 만듭니다.")}</InfoTip>
             </p>
           )}
+          <Field icon="book" label={t("과목")}>
+            <Select
+              value={task.collection_id ?? ""}
+              ariaLabel={t("과목")}
+              onChange={(v) => onChange({ collection_id: v || null })}
+              options={[{ value: "", label: t("없음") }, ...courses.map((c) => ({ value: c.id, label: c.name }))]}
+            />
+          </Field>
           <Field icon="diamond" label={t("마일스톤")}>
             <Select
               value={task.milestone_id ?? ""}

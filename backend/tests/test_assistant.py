@@ -388,3 +388,37 @@ def test_record_only_step_skips_the_stop_step(db, seeded):
     llm2.register("AssistantComposeOut", _compose((BODY, ["S1"])))
     out2 = assistant.run("교착 상태 조건과 오늘 복습량", user.id, db=db, llm=llm2, embedder=emb)
     assert out2.llm_calls == 3   # 검색이 섞인 걸음 뒤에는 모델이 끝을 정한다
+
+
+def test_get_schedule_links_timetable_and_courses(db):
+    """12-03 — 일정 도구가 시간표(오늘 수업·과목별 다음 수업)와 마일스톤·할 일의 과목 이름을 함께 돌려준다. course로 좁힌다."""
+    import uuid as _uuid
+    from datetime import timedelta
+    from types import SimpleNamespace
+
+    from app.agents import planning, timetable
+    from app.models import Collection, User
+    from app.schemas import ClassTimeIn, CourseIn, MilestoneIn, TaskIn
+
+    user = User(email=f"sch-{_uuid.uuid4().hex[:8]}@example.com")
+    db.add(user)
+    db.flush()
+    os_, ai = Collection(user_id=user.id, name="운영체제", position=0), Collection(user_id=user.id, name="AI 에이전트", position=1)
+    db.add_all([os_, ai])
+    db.commit()
+    today = planning.local_today(planning.DEFAULT_TZ)[0]
+    timetable.save_course(db, user.id, CourseIn(collection_id=os_.id, professor="김교수",
+                                                times=[ClassTimeIn(weekday=today.weekday(), start="23:00", end="23:59", location="R201")]))
+    timetable.save_course(db, user.id, CourseIn(collection_id=ai.id, times=[ClassTimeIn(weekday=(today.weekday() + 2) % 7, start="15:00", end="17:45")]))
+    planning.create_milestone(db, user.id, MilestoneIn(title="중간고사", kind="exam", date=today + timedelta(days=5), collection_id=os_.id))
+    planning.create_task(db, user.id, TaskIn(title="과제 1", due_date=today + timedelta(days=2), collection_id=ai.id))
+
+    ctx = SimpleNamespace(db=db, user_id=user.id)
+    out = assistant._get_schedule(ctx, assistant.ScheduleArgs()).payload
+    assert [c["course"] for c in out["today_classes"]] == ["운영체제"] and out["today_classes"][0]["location"] == "R201"
+    nxt = {c["course"]: c["next_class"] for c in out["courses"]}
+    assert nxt["운영체제"]["date"] >= today.isoformat() and nxt["AI 에이전트"]["weekday"] in assistant.WEEKDAYS   # 23:59 넘어 돌면 다음 주
+    assert out["milestones"][0]["course"] == "운영체제" and out["tasks"][0]["course"] == "AI 에이전트"
+
+    only = assistant._get_schedule(ctx, assistant.ScheduleArgs(course="운영")).payload
+    assert [c["course"] for c in only["courses"]] == ["운영체제"] and not only["tasks"] and len(only["milestones"]) == 1

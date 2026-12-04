@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from pydantic import BaseModel
 
+from app.core.guard import DATA_RULE
+
 SYSTEM_PROMPT = (
     "너는 문서 쪽 이미지를 그대로 옮겨 적는 전사기다. 요약하거나 설명을 보태지 않는다.\n"
     "- 본문은 읽는 순서대로 마크다운으로. 제목은 #, 목록은 -, 표는 마크다운 표.\n"
@@ -40,3 +42,6 @@ def transcript_problem(out: PageTranscriptOut, extracted: str) -> str | None:
     if sum(ch.isalpha() for ch in extracted) >= 40:
         return "text_md가 비었다. 이미지에 보이는 본문을 옮겨 적어라."
     return None
+
+# 믿을 수 없는 글 속 지시는 데이터(core/guard, 12-04)
+SYSTEM_PROMPT = SYSTEM_PROMPT + DATA_RULE

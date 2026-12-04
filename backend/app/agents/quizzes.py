@@ -12,11 +12,15 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.agents._shared import default_llm_provider, llm_call_row
+from app.agents._shared import default_embedding_provider, default_llm_provider, llm_call_row
+from app.agents.cards import make_similarity_fn
 from app.agents.usage import ensure_budget
+from app.core import citation
 from app.core import quiz as rules
 from app.core.doc_profile import brief
+from app.core.lang import detect_language
 from app.core.llm import LLMProvider, StructuredOutputError
+from app.core.providers import EmbeddingProvider
 from app.models import AtomicDocument, Collection, Quiz, QuizAttempt, QuizItem, SourceDocument
 from app.schemas import QuizAttemptOut, QuizGenOut, QuizItemOut, QuizOut
 
@@ -71,9 +75,22 @@ def _past(db: Session, user_id: UUID, collection_id: UUID) -> tuple[list[QuizIte
     return wrong, used
 
 
-def create(db: Session, user_id: UUID, collection_id: UUID, n: int, focus: str, *, llm: LLMProvider | None = None) -> QuizOut:
+def _grounded(made: list[tuple[rules.Atom, object]], embedder: EmbeddingProvider | None) -> list[tuple[rules.Atom, object]]:
+    """정답 풀이를 근거 원자문서와 대조(core/citation) — 원문이 받쳐 주지 않는 문항은 버린다(스튜디오 문서와 같은 검사)."""
+    if not made:
+        return made
+    claims = [citation.Claim(it.explanation.strip(), (atom.id,)) for atom, it in made]
+    verified = citation.verify(claims, {atom.id: atom.body for atom, _ in made},
+                               similarity_fn=make_similarity_fn(embedder or default_embedding_provider()), lang_fn=detect_language)
+    ok = {(c.claim.text, c.claim.source_ids) for c in verified.claims if c.is_publishable}
+    return [(atom, it) for atom, it in made if (it.explanation.strip(), (atom.id,)) in ok]
+
+
+def create(db: Session, user_id: UUID, collection_id: UUID, n: int, focus: str, *, llm: LLMProvider | None = None,
+           embedder: EmbeddingProvider | None = None) -> QuizOut:
     col = _own_collection(db, user_id, collection_id)
     atoms, docs = _atoms(db, user_id, collection_id)
+    atoms = [a for a in atoms if rules.quizable(a)] or atoms   # 표지·짧은 조각은 문제감이 아니다(12-04 리허설: "이 강의의 주제는?")
     if not atoms:
         raise ValueError("no material")
     wrong, used = _past(db, user_id, collection_id)
@@ -96,9 +113,14 @@ def create(db: Session, user_id: UUID, collection_id: UUID, n: int, focus: str, 
         batch = fresh[k:k + rules.BATCH]
         m = len(batch)
         t0 = time.monotonic()
+        tries = [0]
+
+        def check(o, m=m, tries=tries):
+            # 첫 시도는 조각마다 하나씩 엄격히, 다시 쓴 뒤에는 조각 하나·둘이 빠져도 받는다(나머지 문항까지 버리지 않게)
+            tries[0] += 1
+            return rules.problem(o, m, slack=0 if tries[0] == 1 else max(1, m // 5))
         try:
-            res = llm.structured(QuizGenOut, system=rules.QUIZ_SYSTEM_PROMPT, user=rules.build_prompt(batch, profile),
-                                 check=lambda o, m=m: rules.problem(o, m))
+            res = llm.structured(QuizGenOut, system=rules.QUIZ_SYSTEM_PROMPT, user=rules.build_prompt(batch, profile), check=check)
         except StructuredOutputError as exc:
             db.add(llm_call_row(user_id=user_id, agent=AGENT, purpose="quiz", model=getattr(llm, "model", "?"),
                                 latency_ms=int((time.monotonic() - t0) * 1000), ok=False, error=str(exc)[:500]))
@@ -112,6 +134,7 @@ def create(db: Session, user_id: UUID, collection_id: UUID, n: int, focus: str, 
                 continue
             taken.add(ref)
             made.append((batch[int(ref[1:]) - 1], it))
+    made = _grounded(made, embedder)
     if not made and not reuse:
         db.commit()
         raise RuntimeError("quiz generation failed")
@@ -123,12 +146,14 @@ def create(db: Session, user_id: UUID, collection_id: UUID, n: int, focus: str, 
     pos = 0
     for old in reuse:
         db.add(QuizItem(quiz_id=q.id, user_id=user_id, position=pos, atomic_id=old.atomic_id, question=old.question,
-                        choices=old.choices, answer_index=old.answer_index, explanation=old.explanation, reused_from=old.id))
+                        choices=old.choices, answer_index=old.answer_index, explanation=old.explanation, hint=old.hint,
+                        rationales=old.rationales, reused_from=old.id))
         pos += 1
     for atom, it in made:
         db.add(QuizItem(quiz_id=q.id, user_id=user_id, position=pos, atomic_id=atom.id, question=rules.tidy_korean(it.question.strip()),
                         choices=[rules.tidy_korean(c.strip()) for c in it.choices], answer_index=it.answer_index,
-                        explanation=rules.tidy_korean(it.explanation.strip())))
+                        explanation=rules.tidy_korean(it.explanation.strip()), hint=rules.tidy_korean(it.hint.strip()),
+                        rationales=[rules.tidy_korean(r.strip()) for r in it.rationales]))
         pos += 1
     db.commit()
     return get(db, user_id, q.id)
@@ -144,7 +169,8 @@ def _out(db: Session, q: Quiz, with_items: bool) -> QuizOut:
     if with_items:
         atoms = {a.id: a for a in db.scalars(select(AtomicDocument).where(AtomicDocument.id.in_([it.atomic_id for it in items])))}
         out.items = [QuizItemOut(id=it.id, question=it.question, choices=it.choices, answer_index=it.answer_index,
-                                 explanation=it.explanation, source_id=atoms[it.atomic_id].source_id,
+                                 explanation=it.explanation, rationales=list(it.rationales or []), hint=it.hint,
+                                 source_id=atoms[it.atomic_id].source_id,
                                  page=atoms[it.atomic_id].page_start + 1 if atoms[it.atomic_id].page_start is not None else None,
                                  reused=it.reused_from is not None)
                      for it in items if it.atomic_id in atoms]

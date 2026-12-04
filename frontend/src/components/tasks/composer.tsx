@@ -1,7 +1,7 @@
 "use client";
 
 // 추가 칸 하나로 메모·할 일·마일스톤. 기본은 "메모": 적고 Enter면 끝.
-// 한 줄로 얇게(2026-10-02 사용자 피드백: "얇게 만들어 상단에") — [종류] [입력칸] [아이콘 옵션들] [추가]. 아이콘은 라인, 이름은 말풍선.
+// 한 줄로 얇게(2026-10-02 관리자: "얇게 만들어 상단에") — [종류] [입력칸] [아이콘 옵션들] [추가]. 아이콘은 라인, 이름은 말풍선.
 // 오목한 우물 한 겹 안에 평평한 버튼 — 뉴모픽 층을 겹치지 않는다.
 import { forwardRef, useEffect, useRef, useState, type FormEvent } from "react";
 import { Icon } from "@/components/icon";
@@ -118,10 +118,11 @@ interface Props {
   onClearPreset?: () => void;
   onCreateTask: (input: TaskInput) => Promise<void>;
   onCreateMilestone: (body: Partial<Milestone>) => Promise<void>;
+  compact?: boolean; // 일정 탭(11-30): 할 일·일정 둘만, 메모·중요·설명 없이 — 줄이 덜 복잡하게
 }
 
 export const Composer = forwardRef<HTMLInputElement, Props>(function Composer(
-  { today, milestones, type, onType, presetDate, onClearPreset, onCreateTask, onCreateMilestone },
+  { today, milestones, type, onType, presetDate, onClearPreset, onCreateTask, onCreateMilestone, compact = false },
   ref,
 ) {
   const { t } = useI18n();
@@ -183,14 +184,14 @@ export const Composer = forwardRef<HTMLInputElement, Props>(function Composer(
   return (
     <form className={`composer t-${type}`} onSubmit={submit}>
       <div className="cm-types" role="tablist" aria-label={t("무엇을 추가할까요")}>
-        {TYPES.map((x) => (
+        {TYPES.filter((x) => !compact || x.key !== "memo").map((x) => (
           <button key={x.key} type="button" role="tab" aria-selected={type === x.key} className={type === x.key ? "on" : undefined} onClick={() => onType(x.key)}>
             <Icon name={x.key === "memo" ? "note" : x.key === "task" ? "check" : "diamond"} size={14} />
-            <span>{t(x.label)}</span>
+            <span>{compact && x.key === "milestone" ? t("일정") : t(x.label)}</span>
           </button>
         ))}
       </div>
-      <InfoTip>
+      {!compact && <InfoTip>
         <p>
           <strong>{t("메모@@type")}</strong> — {t("날짜 없이 잊지 않게 적어 두는 것. 보드 첫 칸에 모입니다.")}
         </p>
@@ -201,7 +202,7 @@ export const Composer = forwardRef<HTMLInputElement, Props>(function Composer(
           <strong>{t("마일스톤")}</strong> — {t("시험·제출 마감·발표 같은 그날의 일. 날짜가 필요합니다.")}
         </p>
         <p className="hint">{t("Enter로 추가 · Esc로 지우기 · n 키로 이 칸에 바로 오기")}</p>
-      </InfoTip>
+      </InfoTip>}
       <input
         ref={ref}
         className="cm-input"
@@ -212,7 +213,7 @@ export const Composer = forwardRef<HTMLInputElement, Props>(function Composer(
         onKeyDown={(e) => e.key === "Escape" && (reset(), (e.target as HTMLInputElement).blur())}
       />
       <div className="cm-opts">
-        {type !== "milestone" && (
+        {type !== "milestone" && !compact && (
           <button
             type="button"
             className={`cm-opt star${important ? " on" : ""}`}

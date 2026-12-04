@@ -49,6 +49,51 @@ def get_doc(doc_id: UUID, db: Session = Depends(get_db), user: User = Depends(cu
         raise _nf() from None
 
 
+@router.get("/{doc_id}/docx")
+def export_docx(doc_id: UUID, db: Session = Depends(get_db), user: User = Depends(current_user)) -> Response:
+    """Word 내보내기(11-30 스튜디오 비교 품질) — NotebookLM 보고서처럼 문서로 가져간다."""
+    from urllib.parse import quote
+    try:
+        title, data = studio.to_docx(db, user.id, doc_id)
+    except LookupError:
+        raise _nf() from None
+    return Response(data, media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(title)}.docx"})
+
+
+@router.get("/{doc_id}/audio")
+def get_audio(doc_id: UUID, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """오디오 개요 mp3(11-30) — 주인만."""
+    from fastapi.responses import FileResponse
+    try:
+        path = studio.audio_file(db, user.id, doc_id)
+    except LookupError:
+        raise _nf() from None
+    return FileResponse(path, media_type="audio/mpeg")
+
+
+@router.get("/{doc_id}/slides/{n}")
+def get_slide(doc_id: UUID, n: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """슬라이드 n장(SVG, 1부터) — 주인만."""
+    from fastapi.responses import FileResponse
+    try:
+        path = studio.slide_svg(db, user.id, doc_id, n)
+    except LookupError:
+        raise _nf() from None
+    return FileResponse(path, media_type="image/svg+xml")
+
+
+@router.get("/{doc_id}/asset/{name}")
+def get_asset(doc_id: UUID, name: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """내려받기 파일(deck.pdf · deck.pptx · video.mp4) — 주인만."""
+    from fastapi.responses import FileResponse
+    try:
+        path, media = studio.asset(db, user.id, doc_id, name)
+    except LookupError:
+        raise _nf() from None
+    return FileResponse(path, media_type=media)
+
+
 @router.delete("/{doc_id}", status_code=204)
 def delete_doc(doc_id: UUID, db: Session = Depends(get_db), user: User = Depends(current_user)) -> Response:
     try:

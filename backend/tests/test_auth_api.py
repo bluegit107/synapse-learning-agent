@@ -195,3 +195,49 @@ def test_login_failures_are_rate_limited_per_email(db, monkeypatch):
     assert client.post("/auth/login", json={"email": email, "password": "correct horse battery"}).status_code == 429
     ghost = f"ghost-{uuid.uuid4().hex[:8]}@example.com"            # 없는 계정도 같은 401(존재 여부를 드러내지 않음)
     assert client.post("/auth/login", json={"email": ghost, "password": "whatever"}).status_code == 401
+
+
+def test_login_failures_are_rate_limited_per_ip(db, monkeypatch):
+    """한 주소가 이메일을 바꿔 가며 맞춰 보는 것 — 주소 기준 상한에 닿으면 다른 이메일도 429, 메시지는 이메일 상한과 같다."""
+    s = get_settings()
+    monkeypatch.setattr(s, "password_auth", "on")
+    monkeypatch.setattr(auth_api, "_fails", {})
+    monkeypatch.setattr(auth_api, "_FAIL_LIMIT_IP", 3)
+    client = TestClient(app)
+    email = f"iplimit-{uuid.uuid4().hex[:8]}@example.com"
+    assert client.post("/auth/register", json={"email": email, "password": "correct horse battery"}).status_code == 201
+    for i in range(3):
+        assert client.post("/auth/login", json={"email": f"spray{i}-{email}", "password": "wrong password!"}).status_code == 401
+    r = client.post("/auth/login", json={"email": email, "password": "correct horse battery"})
+    assert r.status_code == 429
+    # 이메일 상한으로 막힌 응답과 똑같다(무엇에 걸렸는지 드러내지 않음)
+    monkeypatch.setattr(auth_api, "_fails", {})
+    monkeypatch.setattr(auth_api, "_FAIL_LIMIT_IP", 40)
+    for _ in range(auth_api._FAIL_LIMIT):
+        client.post("/auth/login", json={"email": email, "password": "wrong password!"})
+    by_email = client.post("/auth/login", json={"email": email, "password": "correct horse battery"})
+    assert by_email.status_code == 429 and by_email.json() == r.json()
+
+
+def test_loopback_address_has_no_ip_limit():
+    """프록시 헤더를 믿지 않는 터널 뒤에서는 모두 127.0.0.1 — 주소 기준을 걸면 남이 전원을 잠근다. 이메일 기준만."""
+    assert [k for k, _ in auth_api._fail_keys("a@x.com", "127.0.0.1")] == ["e:a@x.com"]
+    assert [k for k, _ in auth_api._fail_keys("a@x.com", "203.0.113.7")] == ["e:a@x.com", "ip:203.0.113.7"]
+
+
+def test_login_fail_memory_is_bounded(monkeypatch):
+    """실패 기록이 끝없이 늘지 않는다 — 꽉 차면 창이 지난 키를 버리고, 그래도 꽉 차면 오래된 절반을 버린다."""
+    from datetime import timedelta
+
+    now = auth_api.datetime.now(auth_api.UTC)
+    old = now - timedelta(hours=1)
+    monkeypatch.setattr(auth_api, "_FAIL_MAX_KEYS", 4)
+    monkeypatch.setattr(auth_api, "_fails", {f"e:old{i}": [old] for i in range(4)})
+    auth_api._record_fail([("e:new", 8)], now)
+    assert set(auth_api._fails) == {"e:new"}
+    monkeypatch.setattr(auth_api, "_fails", {f"e:live{i}": [now - timedelta(minutes=10 - i)] for i in range(4)})
+    auth_api._record_fail([("e:new", 8)], now)
+    assert set(auth_api._fails) == {"e:live2", "e:live3", "e:new"}
+    for _ in range(20):
+        auth_api._record_fail([("e:new", 8)], now)
+    assert len(auth_api._fails["e:new"]) == 8

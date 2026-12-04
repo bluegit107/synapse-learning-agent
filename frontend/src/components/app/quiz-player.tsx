@@ -4,6 +4,7 @@
 // 고르면 바로 정오·풀이·원문 쪽. 끝나면 점수와 다시 풀기 · 틀린 것만 · 약한 것 위주 새 퀴즈(틀린 문항은 다시 쓰고 모자란 만큼만 만든다).
 import { useEffect, useMemo, useState } from "react";
 import { Icon } from "@/components/icon";
+import { MathText } from "@/components/math-text";
 import { useT } from "@/i18n";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
@@ -22,6 +23,7 @@ export function QuizPlayer({ quizId, onOpenSource, onWeak, onDone }: {
   const [only, setOnly] = useState<string[] | null>(null); // 틀린 것만 다시
   const [i, setI] = useState(0);
   const [picked, setPicked] = useState<Record<string, number>>({});
+  const [hintOpen, setHintOpen] = useState<string | null>(null);   // 힌트를 연 문항(0041)
   const [saved, setSaved] = useState(false);
 
   useEffect(() => {
@@ -74,11 +76,11 @@ export function QuizPlayer({ quizId, onOpenSource, onWeak, onDone }: {
           })}
         </ul>
         <div className="flex flex-wrap gap-2">
-          <button type="button" onClick={() => restart(null)} className="flex items-center gap-1.5 rounded-md border border-line px-3 py-2 text-ui hover:bg-sunken">
+          <button type="button" onClick={() => restart(null)} className="flex items-center gap-1.5 rounded-md bg-sunken px-3 py-2 text-ui hover:bg-line">
             <Icon name="repeat" size={14} /> {t("다시 풀기")}
           </button>
           {wrongIds.length > 0 && (
-            <button type="button" onClick={() => restart(wrongIds)} className="flex items-center gap-1.5 rounded-md border border-line px-3 py-2 text-ui hover:bg-sunken">
+            <button type="button" onClick={() => restart(wrongIds)} className="flex items-center gap-1.5 rounded-md bg-sunken px-3 py-2 text-ui hover:bg-line">
               <Icon name="x" size={14} /> {t("틀린 것만 ({n})", { n: wrongIds.length })}
             </button>
           )}
@@ -106,7 +108,16 @@ export function QuizPlayer({ quizId, onOpenSource, onWeak, onDone }: {
       <div className="mb-6 h-1 overflow-hidden rounded-full bg-sunken">
         <div className="h-full bg-accent transition-[width] duration-(--dur-slow)" style={{ width: `${(i / items.length) * 100}%` }} />
       </div>
-      <h2 className="mb-5 text-heading leading-snug text-ink">{x.question}</h2>
+      <h2 className="mb-3 text-heading leading-snug text-ink"><MathText text={x.question} /></h2>
+      {x.hint && !answered && (
+        hintOpen === x.id ? (
+          <p className="mb-4 rounded-xl bg-sunken px-4 py-2.5 text-meta text-ink-muted"><Icon name="lightbulb" size={13} /> <MathText text={x.hint} /></p>
+        ) : (
+          <button type="button" onClick={() => setHintOpen(x.id)} className="mb-4 flex w-fit items-center gap-1.5 rounded-full bg-sunken px-3 py-1 text-meta text-ink-muted hover:bg-line hover:text-ink">
+            <Icon name="lightbulb" size={13} /> {t("힌트")}
+          </button>
+        )
+      )}
       <div className="flex flex-col gap-2">
         {x.choices.map((c, k) => {
           const isAnswer = k === x.answer_index;
@@ -118,10 +129,16 @@ export function QuizPlayer({ quizId, onOpenSource, onWeak, onDone }: {
                 answered && isAnswer && "border-state-familiar bg-state-familiar/10",
                 answered && isPicked && !isAnswer && "border-state-weak bg-state-weak/10",
                 answered && !isAnswer && !isPicked && "border-line opacity-60")}>
-              <span className="grid size-6 flex-none place-items-center rounded-full border border-line text-[11px] leading-none font-semibold text-ink-muted">
+              <span className="grid size-6 flex-none place-items-center rounded-full bg-sunken text-[11px] leading-none font-semibold text-ink-muted">
                 {String.fromCharCode(65 + k)}
               </span>
-              <span className="min-w-0 flex-1">{c}</span>
+              <span className="min-w-0 flex-1">
+                <MathText text={c} />
+                {/* 답한 뒤에는 보기마다 왜 맞고 왜 틀린지(0041) — 예전 문항은 정답 풀이만 */}
+                {answered && x.rationales?.[k] && (isAnswer || isPicked) && (
+                  <span className="mt-1 block text-meta text-ink-muted"><MathText text={x.rationales[k]} /></span>
+                )}
+              </span>
             </button>
           );
         })}
@@ -134,7 +151,17 @@ export function QuizPlayer({ quizId, onOpenSource, onWeak, onDone }: {
       </div>
       {answered && (
         <div className="mt-5 rounded-xl bg-sunken px-4 py-3 text-meta text-ink">
-          <p className="whitespace-pre-wrap">{x.explanation}</p>
+          <p className="whitespace-pre-wrap"><MathText text={x.explanation} /></p>
+          {x.rationales && x.rationales.length === x.choices.length && (
+            <details className="mt-2 text-ink-muted">
+              <summary className="cursor-pointer select-none hover:text-ink">{t("다른 보기 해설")}</summary>
+              <ul className="mt-1.5 space-y-1">
+                {x.choices.map((c, k) => k !== x.answer_index && k !== picked[x.id] && (
+                  <li key={k}><span className="font-semibold">{String.fromCharCode(65 + k)}.</span> <MathText text={x.rationales![k]} /></li>
+                ))}
+              </ul>
+            </details>
+          )}
           {onOpenSource && (
             <button type="button" onClick={() => onOpenSource(x.source_id, x.page)} className="mt-2 flex items-center gap-1 text-ink-muted hover:text-ink">
               <Icon name="file" size={13} /> {x.page ? t("원문 p.{n}", { n: x.page }) : t("원문")}

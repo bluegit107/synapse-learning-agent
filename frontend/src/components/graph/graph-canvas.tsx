@@ -500,7 +500,7 @@ export function GraphCanvas({ data, selectedId, filter, onSelect, onReady, right
         }
 
         // 워터마크 — 노드군 이름을 멤버 중심에 연하게. 줌아웃(개관)일 때만, 줌인하면 서서히 사라진다
-        // 2026-10-07 사용자 피드백: 방해만 된다 — 임시로 끈다(SHOW_WATERMARK). 계층 지도 정리 뒤 다시 판단
+        // 2026-10-07 관리자: 방해만 된다 — 임시로 끈다(SHOW_WATERMARK). 계층 지도 정리 뒤 다시 판단
         {
           const { ctx } = prepare(underlay);
           const alpha = SHOW_WATERMARK ? Math.max(0, Math.min(1, (1.3 - unit) / 0.6)) : 0;

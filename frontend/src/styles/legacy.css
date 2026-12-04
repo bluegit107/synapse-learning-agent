@@ -261,6 +261,7 @@ a:hover { color: var(--syn-action); text-decoration-color: currentColor; }
 .task-drawer input:not([type="checkbox"]),
 .task-drawer textarea:not(.drawer-title),
 .ms-dialog input:not([type="checkbox"]),
+.ms-dialog select,
 .ms-dialog textarea {
   padding: 11px 14px;
   border: 0;
@@ -2037,7 +2038,8 @@ kbd {
 /* 마일스톤 창 */
 .ms-dialog { width: min(520px, 100%); }
 .ms-fields { display: grid; gap: 12px; }
-.ms-fields > label { display: grid; gap: 4px; font-size: 13px; color: var(--syn-text-muted); }
+.ms-fields > label, .ms-when > label { display: grid; gap: 4px; font-size: 13px; color: var(--syn-text-muted); }
+.ms-when { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
 .ms-sources { border: 0; padding: 0; margin: 0; }
 .ms-sources legend { font-size: 13px; color: var(--syn-text-muted); margin-bottom: 6px; }
 .ms-source-list { display: grid; gap: 4px; max-height: 180px; overflow: auto; padding: 8px 10px; border-radius: var(--syn-radius); background: var(--syn-well); box-shadow: var(--syn-inset-sm); }
@@ -2192,7 +2194,7 @@ kbd {
 .assist-head .nb-tile-row { align-items: center; }
 
 /* =====================================================================================
-   모든 열고 닫기에 나가는 애니메이션(2026-10-02 사용자 피드백: "뿅 들어가고 나온다"). lib/presence가 닫힌 뒤 잠깐 남겨 두며 .is-closing을 단다.
+   모든 열고 닫기에 나가는 애니메이션(2026-10-02 관리자: "뿅 들어가고 나온다"). lib/presence가 닫힌 뒤 잠깐 남겨 두며 .is-closing을 단다.
    들어오는 애니메이션의 역재생 — 같은 곡선·시간, 조금 더 빠르게(나가는 것은 시선을 끌 필요가 없다)
    ===================================================================================== */
 @keyframes syn-fade-out { to { opacity: 0; } }
@@ -2282,7 +2284,7 @@ button .ic, a .ic, .ic + span { vertical-align: middle; }
 }
 
 /* =====================================================================================
-   할 일 배치 3차(2026-10-02 사용자 피드백: 좌우·상하 섹션, 칸반 칸마다 스크롤, 얇은 추가 칸 상단, 라인 아이콘, 가운데 정렬)
+   할 일 배치 3차(2026-10-02 관리자: 좌우·상하 섹션, 칸반 칸마다 스크롤, 얇은 추가 칸 상단, 라인 아이콘, 가운데 정렬)
    [왼쪽 칸 248px | 가운데(도구줄 · 추가 칸 · 보기)]. 보기 영역은 남은 높이를 다 쓰고 안에서만 스크롤한다
    ===================================================================================== */
 .tasks-page {
@@ -3303,15 +3305,15 @@ button.nb-source-name { border: 0; background: transparent; padding: 0; font: in
 
 /* 배우는 길 — 학습 지도의 기본 보기. 단원 = 한 칸, 개념 = 번호 + 이름 + 먼저 알 것 + 한 줄 설명 */
 .lp { list-style: none; margin: 0; padding: 8px 12px; max-width: 760px; display: grid; gap: 20px; }
-.lp-unit-head { display: flex; align-items: center; gap: 10px; padding: 0 0 8px; border-bottom: 1px solid var(--syn-border); }
+.lp-unit-head { display: flex; align-items: center; gap: 10px; padding: 0 0 8px; }
 .lp-unit-no { flex: none; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 50%; background: var(--syn-text); color: var(--syn-bg); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .lp-unit.prior .lp-unit-no { background: transparent; color: var(--syn-text-faint); border: 1px dashed var(--syn-border-strong); }
 .lp-unit-head h3 { flex: 1; min-width: 0; margin: 0; font-family: var(--syn-font-serif); font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lp-unit-progress { flex: none; display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--syn-text-muted); font-variant-numeric: tabular-nums; }
 .lp-dots { display: inline-flex; flex-wrap: wrap; gap: 3px; max-width: 140px; }
 .lp-dots .st-dot { width: 6px; height: 6px; }
-.lp-quiz { flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border: 1px solid var(--syn-border); border-radius: var(--syn-radius-sm); background: var(--syn-surface); font: inherit; font-size: 12px; color: var(--syn-text); cursor: pointer; }
-.lp-quiz:hover:not(:disabled) { border-color: var(--syn-border-strong); }
+.lp-quiz { flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border: 0; border-radius: 999px; background: var(--syn-well); font: inherit; font-size: 12px; color: var(--syn-text); cursor: pointer; }
+.lp-quiz:hover:not(:disabled) { background: var(--syn-border); }
 .lp-quiz:disabled { opacity: 0.5; cursor: default; }
 .lp-list { list-style: none; margin: 0; padding: 4px 0 0; display: grid; }
 .lp-item { display: flex; gap: 12px; padding: 8px 6px; border-radius: var(--syn-radius-sm); }
@@ -3365,10 +3367,10 @@ button.nb-source-name { border: 0; background: transparent; padding: 0; font: in
 
 /* 자료 밖 보충 — 문서 근거 답과 모양부터 다르게: 옅은 바탕 · 점선 · "자료 밖" 머리 · 접기 */
 .qa-outside {
-  margin-top: 12px;
-  padding: 10px 14px 12px;
+  margin-top: 14px;
+  padding: 14px 20px 16px;   /* 12-04: 좁은 채팅 칸에서 글이 테두리에 붙어 깨져 보였다 — 안쪽 여백을 넉넉히 */
   border: 1px dashed var(--syn-border-strong);
-  border-radius: var(--syn-radius);
+  border-radius: var(--syn-radius-lg);
   background: var(--syn-well);
   color: var(--syn-text-muted);
   animation: syn-rise var(--syn-dur-base) var(--syn-ease) both;
@@ -3380,10 +3382,10 @@ button.nb-source-name { border: 0; background: transparent; padding: 0; font: in
 .qa-outside-head::-webkit-details-marker { display: none; }
 .qa-outside-head::after { content: ""; margin-left: auto; width: 7px; height: 7px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg); transition: transform var(--syn-dur-fast) var(--syn-ease); }
 .qa-outside:not([open]) .qa-outside-head::after { transform: rotate(-45deg); }
-.qa-outside-text { margin: 8px 0 0; font-size: 0.9375rem; line-height: 1.7; color: var(--syn-text); opacity: 0.86; }
+.qa-outside-text { margin: 10px 0 0; font-size: 0.9375rem; line-height: 1.75; word-break: keep-all; overflow-wrap: anywhere; color: var(--syn-text); opacity: 0.86; }
 .qa-outside-note { display: flex; align-items: center; gap: 6px; margin: 4px 0 0; font-size: 0.875rem; color: var(--syn-nogrounding); }
 .qa-ref.web { background: transparent; color: var(--syn-text-muted); border: 1px solid var(--syn-border-strong); }
-.qa-web-sources { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
+.qa-web-sources { list-style: none; margin: 12px 0 0; padding: 10px 0 0; border-top: 1px solid var(--syn-border); display: grid; gap: 8px; }
 .qa-web-sources li { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 0.8125rem; }
 .qa-web-sources a { display: flex; align-items: baseline; gap: 8px; min-width: 0; color: var(--syn-text); text-decoration: none; }
 .qa-web-sources a:hover .qa-web-title { text-decoration: underline; }
@@ -3460,7 +3462,7 @@ html { scrollbar-gutter: stable; }
 .page-note.agent p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .page-note.agent:hover, .page-note.agent:focus-within { z-index: 5; }
 .page-note.agent:hover p, .page-note.agent:focus-within p { white-space: pre-wrap; overflow: visible; }
-/* 노트북 관계망(고정 보기 graph) — 학습 지도와 같은 칸: 안쪽 둥근 테두리 상자 없이 탭을 채우고, 도구는 평평하게(2026-11-01 사용자 피드백: 정렬·모서리 통일) */
+/* 노트북 관계망(고정 보기 graph) — 학습 지도와 같은 칸: 안쪽 둥근 테두리 상자 없이 탭을 채우고, 도구는 평평하게(2026-11-01 관리자: 정렬·모서리 통일) */
 /* 도구줄 아래 가로줄(옛 칸 그림자)이 겹겹으로 보였다 — 학습 지도처럼 줄 없이 이어지게 */
 .notebook.embedded.fixed-graph .nb-toolbar { padding: 0; min-height: 0; }
 .notebook.embedded:is(.fixed-graph, .fixed-map) .graph-stage { margin: 0; border-radius: 0; box-shadow: none; border: 0; }
@@ -3546,14 +3548,14 @@ html { scrollbar-gutter: stable; }
 .nc-bar.small { flex: none; width: 72px; height: 4px; }
 .nc-count { flex: none; font-size: 12px; color: var(--syn-text-muted); font-variant-numeric: tabular-nums; }
 .nc-chapters { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-.nc-chapter { border: 1px solid var(--syn-border); border-radius: 12px; background: var(--syn-surface); }
+.nc-chapter { border-radius: 16px; background: color-mix(in srgb, var(--syn-well) 55%, var(--syn-surface)); }   /* 칸은 선 대신 명암으로(11-30) — 흰 칸 안에서 한 톤 어둡게 */
 .nc-chapter-head { width: 100%; display: flex; align-items: center; gap: 8px; padding: 10px 12px; background: none; border: 0; text-align: left; color: var(--syn-text); cursor: pointer; }
 .nc-chapter-no { flex: none; font-size: 12px; color: var(--syn-text-muted); font-variant-numeric: tabular-nums; min-width: 32px; }
 .nc-chapter-title { flex: 1; min-width: 0; font-family: var(--syn-font-serif); font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nc-chip { flex: none; font-size: 11px; color: var(--syn-text-faint); font-variant-numeric: tabular-nums; }
-.nc-body { border-top: 1px solid var(--syn-border); padding: 4px 4px 10px; }
+.nc-body { padding: 4px 4px 10px; }
 .nc-body .lp { max-width: none; }
-.nc-support { margin: 0 16px; padding: 4px 8px; font-size: 12px; color: var(--syn-text-muted); background: none; border: 1px dashed var(--syn-border-strong); border-radius: 6px; cursor: pointer; }
+.nc-support { margin: 0 16px; padding: 4px 8px; font-size: 12px; color: var(--syn-text-muted); background: none; border: 0; border-radius: 999px; background: var(--syn-well); cursor: pointer; }
 
 /* 모의고사 인쇄(P0-3) — 시험지만 찍는다 */
 @media print {

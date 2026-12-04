@@ -22,11 +22,13 @@ from app.agents._shared import (
     llm_call_row,
     observed_embedding_provider,
 )
+from app.agents.usage import ensure_budget
 from app.config import get_settings
 from app.core import slide_match
+from app.core.guard import DATA_RULE
 from app.core.llm import LLMProvider, StructuredOutputError
 from app.core.providers import EmbeddingProvider
-from app.core.stt import STTProvider
+from app.core.stt import STTProvider, segment_lang
 from app.models import (
     AtomicDocument,
     Collection,
@@ -37,12 +39,28 @@ from app.models import (
     SourceDocument,
     TranscriptSegment,
 )
-from app.schemas import LectureNoteOut, PageNoteOut, RecordingOut, SegmentOut
+from app.schemas import (
+    LectureNoteOut,
+    PageNoteOut,
+    RecordingOut,
+    SegmentOut,
+    SegmentTranslateOut,
+    TranslateGen,
+)
 
 log = logging.getLogger(__name__)
 
 AGENT = "lecture"
 PROMPT_TAIL_CHARS = 300        # 다음 조각 전사에 넣는 직전 글(용어 표기 유지)
+STT_MAX_CLAIMED_SEC = 600      # 화면이 보낸 조각 길이(t_end-t_start)는 믿되 이 이상은 자른다
+STT_MIN_BYTES_PER_SEC = 4000   # 오디오 크기로 본 하한 길이(≈32kbps opus) — 길이를 작게 속여도 크기만큼은 센다
+
+
+def stt_cost_usd(n_bytes: int, t_start_ms: int, t_end_ms: int) -> float:
+    """조각 하나의 전사 비용(분 단가). 길이 = max(화면이 보낸 길이, 크기로 본 하한) — 한도·하루 상한이 이 값을 센다."""
+    claimed = min(max(t_end_ms - t_start_ms, 0) / 1000, STT_MAX_CLAIMED_SEC)
+    seconds = max(claimed, n_bytes / STT_MIN_BYTES_PER_SEC)
+    return seconds / 60 * get_settings().stt_usd_per_min
 NOTE_CONTEXT_SEGMENTS = 4      # 메모를 만들 때 보는 최근 조각 수
 MAX_INK_BYTES = 2_000_000
 SLIDE_CHARS = 1500             # 메모 프롬프트에 넣는 지금 쪽 글자 상한
@@ -82,7 +100,7 @@ def _own_recording(db: Session, user_id: UUID, recording_id: UUID) -> Recording:
 
 def _seg_out(s: TranscriptSegment) -> SegmentOut:
     return SegmentOut(id=s.id, seq=s.seq, t_start_ms=s.t_start_ms, t_end_ms=s.t_end_ms, text=s.text, page=s.page,
-                      source_id=s.source_id, page_by=s.page_by)
+                      source_id=s.source_id, page_by=s.page_by, lang=segment_lang(s.text))
 
 
 def _rec_out(db: Session, r: Recording, *, with_segments: bool = False) -> RecordingOut:
@@ -123,15 +141,20 @@ def get(db: Session, user_id: UUID, recording_id: UUID) -> RecordingOut:
 
 def add_chunk(db: Session, user_id: UUID, recording_id: UUID, audio: bytes, mime: str, *, t_start_ms: int, t_end_ms: int,
               page: int | None, source_id: UUID | None = None, stt: STTProvider | None = None,
-              embedder: EmbeddingProvider | None = None) -> SegmentOut | None:
+              embedder: EmbeddingProvider | None = None, follow: bool = False) -> SegmentOut | None:
     """조각 하나를 전사해 이어 붙인다. 글이 없으면(무음·STT 끔) None — 녹음은 계속된다.
     page·source_id = 학생이 그때 보던 쪽·자료(없으면 녹음의 자료). 조각이 가리키는 쪽은 _locate가 말 내용으로 다시 찾는다."""
     r = _own_recording(db, user_id, recording_id)
     stt = stt or default_stt_provider()
+    if stt.name != "none":
+        ensure_budget(db, user_id)   # 전사도 과금 — 한도면 UsageLimitError(화면은 그 조각만 버리고 녹음은 계속)
     if get_settings().stt_keep_audio:
         _keep_audio(r.id, audio, mime, t_start_ms, t_end_ms, page)
     tail = " ".join(db.scalars(select(TranscriptSegment.text).where(TranscriptSegment.recording_id == r.id)
                                .order_by(TranscriptSegment.seq.desc()).limit(3)))[-PROMPT_TAIL_CHARS:]
+    # 한·영 섞인 강의의 용어 표기(12-04): 보던 쪽 슬라이드의 영어 용어를 앞에 붙인다 — 'negative sampling'을 '네거티브 샘플링'·
+    # 'nagative sampling'으로 흔들리지 않게. 전사기는 힌트 끝 400자만 보므로 용어는 짧게, 직전 글을 뒤에
+    tail = (f"{terms} · {tail}" if (terms := _slide_terms(db, source_id or r.source_id, page)) else tail)
     t0 = time.monotonic()
     error = None
     try:
@@ -140,7 +163,8 @@ def add_chunk(db: Session, user_id: UUID, recording_id: UUID, audio: bytes, mime
         text, error = "", f"{type(exc).__name__}: {exc}"[:500]
     if stt.name != "none":
         db.add(llm_call_row(user_id=user_id, agent=AGENT, purpose="stt", model=getattr(stt, "model", stt.name),
-                            latency_ms=int((time.monotonic() - t0) * 1000), ok=error is None, error=error))
+                            latency_ms=int((time.monotonic() - t0) * 1000), ok=error is None, error=error,
+                            cost_usd=stt_cost_usd(len(audio), t_start_ms, t_end_ms) if stt.name == "openrouter" and error is None else None))
     r.duration_ms = max(r.duration_ms, t_end_ms)
     if not text:
         db.commit()
@@ -148,7 +172,7 @@ def add_chunk(db: Session, user_id: UUID, recording_id: UUID, audio: bytes, mime
     seq = (db.scalar(select(func.max(TranscriptSegment.seq)).where(TranscriptSegment.recording_id == r.id)) or 0) + 1
     if source_id is not None:
         _own_source(db, user_id, source_id)
-    src, pg, by = _locate(db, r, text, source_id, page, embedder)
+    src, pg, by = _locate(db, r, text, source_id, page, embedder, follow=follow)
     seg = TranscriptSegment(recording_id=r.id, user_id=user_id, seq=seq, t_start_ms=t_start_ms, t_end_ms=t_end_ms,
                             text=text, page=pg, source_id=src, page_by=by)
     db.add(seg)
@@ -157,12 +181,12 @@ def add_chunk(db: Session, user_id: UUID, recording_id: UUID, audio: bytes, mime
 
 
 def _locate(db: Session, r: Recording, text: str, viewed_source: UUID | None, viewed_page: int | None,
-            embedder: EmbeddingProvider | None) -> tuple[UUID | None, int | None, str | None]:
+            embedder: EmbeddingProvider | None, *, follow: bool = False) -> tuple[UUID | None, int | None, str | None]:
     """이 조각이 가리키는 (자료, 쪽, 근거) — core/slide_match. 직전 조각과 합친 말을 임베딩해 그 자료의 쪽마다 유사도를 받는다.
     자료가 없거나 쪽 앵커·임베딩이 없거나 호출이 실패하면 보던 쪽(정밀도 우선 — 모르면 옮기지 않는다)."""
     src = viewed_source or r.source_id
     fallback = (src, viewed_page, "view") if viewed_page else (src, None, None)
-    if src is None:
+    if src is None or not (follow or get_settings().slide_follow):   # 기본 끔(12-03) — 화면의 '쪽 따라가기'를 켰을 때만
         return fallback
     n_pages = db.scalar(select(SourceDocument.page_count).where(SourceDocument.id == src))
     if not n_pages:
@@ -313,6 +337,33 @@ def note_prompt(title: str, page: int | str, heard: str, cue: str | None = None,
     return f"자료: {title} · 지금 보는 쪽: {page}\n\n{slide_part}{cue_part}## 최근 녹음\n{heard}\n\n메모를 JSON으로 쓰세요."
 
 
+_TERM = re.compile(r"[A-Za-z][A-Za-z0-9+\-]{2,}(?:\s+[A-Za-z][A-Za-z0-9+\-]{2,})?")
+_TERMS_CACHE: dict[tuple[UUID, int], str] = {}
+TERMS_MAX_CHARS = 120
+
+
+def _slide_terms(db: Session, source_id: UUID | None, page: int | None) -> str:
+    """보던 쪽 슬라이드의 영어 용어(최대 120자) — 전사 힌트용. 같은 쪽은 한 번만 읽는다(15초마다 PDF를 다시 열지 않게)."""
+    if source_id is None or not page:
+        return ""
+    key = (source_id, page)
+    if key not in _TERMS_CACHE:
+        src = db.get(SourceDocument, source_id)
+        words: list[str] = []
+        for m in _TERM.findall(slide_text(db, src, page) if src else ""):
+            if m.lower() not in {w.lower() for w in words}:
+                words.append(m)
+        out = ""
+        for w in words:
+            if len(out) + len(w) + 2 > TERMS_MAX_CHARS:
+                break
+            out = f"{out}, {w}" if out else w
+        if len(_TERMS_CACHE) > 500:
+            _TERMS_CACHE.clear()
+        _TERMS_CACHE[key] = out
+    return _TERMS_CACHE[key]
+
+
 def slide_text(db: Session, src: SourceDocument, page: int) -> str:
     """지금 쪽(1-기준) 슬라이드 글 — 메모가 슬라이드를 되풀이하지 않고, 화면이 메모를 그 줄 옆에 붙이게(11-16 검토: 메모가
     슬라이드를 못 봐 한국어 메모가 영어 슬라이드 줄을 찾지 못하고 모두 기본 자리에 쌓였다). 비전 전사 쪽이 있으면 그것, 없으면 PDF 글자.
@@ -358,6 +409,7 @@ def suggest_note(db: Session, user_id: UUID, recording_id: UUID, source_id: UUID
         return None
     heard = " ".join(s.text for s in segs)
     cue = next((s.text for s in segs if s.seq == cue_seq), None)
+    ensure_budget(db, user_id)   # 자동 메모는 녹음 중 계속 불린다 — 한도면 UsageLimitError
     llm = llm or default_llm_provider("bulk")
     slide = slide_text(db, src, page)
     user = note_prompt(src.filename, page, heard, cue, slide)
@@ -462,6 +514,55 @@ def parse_transcript(text: str) -> list[tuple[int, int, str, int | None]]:
     return out
 
 
+TRANSLATE_SYSTEM = ("대학 강의 녹음 전사 조각을 자연스러운 한국어로 옮긴다. 전사 오류로 보이는 말은 문맥에 맞게 바로잡되 내용을 더하지 않는다. "
+                    "전문 용어는 한국어 + 원어 괄호(예: 손실 함수(loss function)). 이미 한국어인 부분은 그대로 둔다.")
+
+
+_EN_NUM = {w: i for i, w in enumerate(
+    ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty"])}
+_EN_NUM |= {w: i for i, w in enumerate(["_", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"]) if i}
+_EN_NUM |= {"thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90, "hundred": 100}
+_EN_WORD = re.compile(r"\b(" + "|".join(_EN_NUM) + r")\b", re.IGNORECASE)
+
+
+def _translate_problem(ko: str, src: str) -> str | None:
+    """번역 검사(12-04) — 비우지 않고, 원문에 없는 수를 만들지 않는다(숫자는 그대로 옮긴다).
+    말로 한 수("part two" → "2부")는 원문의 수로 본다(12-05 리허설: 첫 영어 조각이 번역 실패)."""
+    from app.core.tools import numbers_supported
+    if not ko.strip():
+        return "ko를 비우지 마라."
+    words = " ".join(str(_EN_NUM[m.lower()]) for m in _EN_WORD.findall(src))
+    if not numbers_supported(ko, [src, words]):
+        return "원문에 없는 숫자를 쓰지 마라 — 숫자는 원문 그대로 옮긴다."
+    return None
+
+
+def translate_segment(db: Session, user_id: UUID, recording_id: UUID, seq: int, *, llm: LLMProvider | None = None) -> SegmentTranslateOut:
+    """영어(섞인) 조각 하나를 한국어로 — 누를 때만, 대량 모델 1회, 저장하지 않는다(12-03). 앞뒤 조각은 문맥으로만 준다."""
+    r = _own_recording(db, user_id, recording_id)
+    segs = {s.seq: s for s in db.scalars(select(TranscriptSegment).where(
+        TranscriptSegment.recording_id == r.id, TranscriptSegment.seq.between(seq - 1, seq + 1)))}
+    if seq not in segs:
+        raise LookupError("segment")
+    ensure_budget(db, user_id)
+    llm = llm or default_llm_provider("bulk")
+    ctx = " ".join(segs[k].text for k in (seq - 1, seq + 1) if k in segs)[:1200]
+    user = f"## 앞뒤 문맥(옮기지 말 것)\n{ctx}\n\n## 옮길 조각\n{segs[seq].text}\n\nJSON으로 쓰세요."
+    t0 = time.monotonic()
+    try:
+        res = llm.structured(TranslateGen, system=TRANSLATE_SYSTEM, user=user, max_tokens=800,
+                             check=lambda o: _translate_problem(o.ko, segs[seq].text))
+    except StructuredOutputError as exc:
+        db.add(llm_call_row(user_id=user_id, agent=AGENT, purpose="transcript_translate", model=getattr(llm, "model", "?"),
+                            latency_ms=int((time.monotonic() - t0) * 1000), ok=False, error=str(exc)[:500]))
+        db.commit()
+        raise RuntimeError("translate failed") from exc
+    db.add(llm_call_row(user_id=user_id, agent=AGENT, purpose="transcript_translate", model=getattr(llm, "model", "?"),
+                        usage=res.usage, latency_ms=int((time.monotonic() - t0) * 1000), attempts=res.attempts))
+    db.commit()
+    return SegmentTranslateOut(seq=seq, text=res.parsed.ko.strip())
+
+
 def import_transcript(db: Session, user_id: UUID, collection_id: UUID, source_id: UUID | None, title: str, text: str) -> RecordingOut:
     _own_collection(db, user_id, collection_id)
     if source_id is not None:
@@ -493,3 +594,7 @@ def set_order(db: Session, user_id: UUID, source_ids: list[UUID]) -> None:
     for i, sid in enumerate(source_ids):
         docs[sid].position = i
     db.commit()
+
+# 믿을 수 없는 글 속 지시는 데이터(core/guard, 12-04)
+NOTE_SYSTEM_PROMPT = NOTE_SYSTEM_PROMPT + DATA_RULE
+TRANSLATE_SYSTEM = TRANSLATE_SYSTEM + DATA_RULE

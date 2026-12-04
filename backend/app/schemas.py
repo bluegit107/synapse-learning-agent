@@ -163,7 +163,7 @@ class CardTranslationOut(BaseModel):
 
 class GeneratedCardDraft(BaseModel):
     """LLM 구조화 출력. source_ids가 없다 — 카드는 원자문서 1개에서만 생성되므로
-    그 id는 호출자(agents/qa.py)가 결정적으로 채운다(decompose의 order_in_source와 같은 이유)."""
+    그 id는 호출자(agents/cards.py)가 결정적으로 채운다(decompose의 order_in_source와 같은 이유)."""
     type: CardType
     question: str
     answer: str
@@ -248,6 +248,7 @@ class CollectionOut(BaseModel):
     name: str
     position: int
     doc_count: int = 0
+    icon: str | None = None        # 라인 아이콘(0040) — None이면 화면이 이름 키워드로 고른다
 
 
 class CollectionIn(BaseModel):
@@ -257,6 +258,7 @@ class CollectionIn(BaseModel):
 class CollectionPatch(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=80)
     position: int | None = None
+    icon: str | None = Field(default=None, pattern=r"^[a-z0-9-]{0,32}$")   # ""면 자동으로 되돌린다
 
 
 class DocumentCollectionIn(BaseModel):
@@ -836,6 +838,7 @@ class TaskIn(BaseModel):
     milestone_id: UUID | None = None
     source_id: UUID | None = None
     entity_id: UUID | None = None
+    collection_id: UUID | None = None     # 과목(노트북, 0039) — 비우고 마일스톤을 걸면 그 마일스톤의 과목
 
 
 class TaskPatch(BaseModel):
@@ -853,6 +856,7 @@ class TaskPatch(BaseModel):
     recurrence: RecurrenceLiteral | None = None
     milestone_id: UUID | None = None
     source_id: UUID | None = None
+    collection_id: UUID | None = None
     entity_id: UUID | None = None
 
 
@@ -876,6 +880,7 @@ class TaskOut(BaseModel):
     checklist: list[ChecklistItem] = []
     recurrence: RecurrenceLiteral | None = None
     milestone_id: UUID | None = None
+    collection_id: UUID | None = None
     source: TaskLinkOut | None = None
     entity: TaskLinkOut | None = None
     completed_at: datetime | None = None
@@ -914,6 +919,8 @@ class MilestoneIn(BaseModel):
     date: _dt.date
     notes: str | None = Field(default=None, max_length=20000)
     source_ids: list[UUID] = Field(default_factory=list, max_length=50)
+    collection_id: UUID | None = None     # 과목(노트북, 0039)
+    start_time: str | None = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")   # 시각이 있는 일정(스터디·동아리)
 
 
 class MilestonePatch(BaseModel):
@@ -922,6 +929,8 @@ class MilestonePatch(BaseModel):
     date: _dt.date | None = None
     notes: str | None = Field(default=None, max_length=20000)
     source_ids: list[UUID] | None = Field(default=None, max_length=50)
+    collection_id: UUID | None = None     # 과목(노트북, 0039)
+    start_time: str | None = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")   # 시각이 있는 일정(스터디·동아리)
 
 
 class MilestoneOut(BaseModel):
@@ -929,8 +938,10 @@ class MilestoneOut(BaseModel):
     title: str
     kind: MilestoneKindLiteral
     date: _dt.date
+    start_time: str | None = None
     notes: str | None = None
     source_ids: list[UUID] = []
+    collection_id: UUID | None = None
     task_total: int = 0
     task_done: int = 0
 
@@ -1160,6 +1171,17 @@ class SegmentOut(BaseModel):
     page: int | None = None
     source_id: UUID | None = None      # 이 조각이 가리키는 자료(0031)
     page_by: str | None = None         # speech(말로 찾은 쪽) · view(보던 쪽)
+    lang: str | None = None            # ko · en · mixed — 글자 비율(core/stt.segment_lang, 12-03)
+
+
+class SegmentTranslateOut(BaseModel):
+    seq: int
+    text: str                          # 한국어 번역(누를 때만, 저장하지 않음)
+
+
+class TranslateGen(BaseModel):
+    """LLM 구조화 출력 — 강의 전사 조각의 한국어 번역."""
+    ko: str
 
 
 class RecordingOut(BaseModel):
@@ -1288,11 +1310,14 @@ class ConceptExplainOut(BaseModel):
 
 
 class QuizGenItem(BaseModel):
-    """LLM 구조화 출력 — 풀이(explanation)를 먼저 써서 정답을 확정한 뒤 문제·보기를 쓴다."""
+    """LLM 구조화 출력 — 풀이(explanation)를 먼저 써서 정답을 확정한 뒤 문제·보기를 쓴다.
+    rationales = 보기마다 왜 맞고 왜 틀린지(choices와 같은 순서, 0041) · hint = 풀기 전에 볼 실마리(정답을 말하지 않는다)."""
     explanation: str
     question: str
     choices: list[str]
     answer_index: int
+    rationales: list[str] = []
+    hint: str = ""
     ref: str
 
 
@@ -1385,6 +1410,8 @@ class ClassSlotIn(BaseModel):
     weekday: int = Field(ge=0, le=6)          # 0 = 월요일
     start: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     end: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    location: str | None = Field(default=None, max_length=100)
+    professor: str | None = Field(default=None, max_length=100)
 
 
 class ClassSlotOut(BaseModel):
@@ -1393,9 +1420,26 @@ class ClassSlotOut(BaseModel):
     weekday: int
     start: str
     end: str
+    location: str | None = None
+    professor: str | None = None
 
 
-StudioDocKind = Literal["guide", "briefing", "infographic", "audio", "video"]
+class ClassTimeIn(BaseModel):
+    weekday: int = Field(ge=0, le=6)
+    start: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    end: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    location: str | None = Field(default=None, max_length=100)
+
+
+class CourseIn(BaseModel):
+    """에브리타임식 수업 하나(0039) — 노트북 하나 + 요일·시각 여러 칸. collection_id가 없으면 name으로 노트북을 새로 만든다."""
+    collection_id: UUID | None = None
+    name: str | None = Field(default=None, min_length=1, max_length=80)    # 노트북 이름과 같은 상한
+    professor: str | None = Field(default=None, max_length=100)
+    times: list[ClassTimeIn] = Field(min_length=1, max_length=14)
+
+
+StudioDocKind = Literal["guide", "briefing", "infographic", "audio", "video", "slides"]
 
 
 class StudioLineGen(BaseModel):
@@ -1414,6 +1458,27 @@ class StudioSectionGen(BaseModel):
 class StudioGen(BaseModel):
     title: str
     sections: list[StudioSectionGen]
+
+
+class SlidePointGen(BaseModel):
+    """슬라이드 글머리 하나(11-30). label = 비교 대상 이름(compare)·큰 숫자/핵심어(stat)."""
+    text: str
+    refs: list[str] = []
+    label: str | None = None
+
+
+class SlideGen(BaseModel):
+    layout: str                   # bullets | flow | compare | stat
+    heading: str
+    icon: str = ""
+    points: list[SlidePointGen]
+    narration: str = ""           # 영상 내레이션(구어체 2~4문장)
+    narration_refs: list[str] = []
+
+
+class DeckGen(BaseModel):
+    title: str
+    slides: list[SlideGen]
 
 
 class StudioDocIn(BaseModel):
@@ -1442,6 +1507,11 @@ class StudioDocOut(BaseModel):
     created_at: datetime
     dropped: int = 0              # 인용 검증에서 빠진 문장 수(측정, 숨기지 않는다)
     sections: list[StudioSectionOut] | None = None
+    audio_seconds: float | None = None     # 합성한 mp3 길이(오디오 개요, 11-30) — 없으면 화면이 브라우저 음성으로
+    audio_starts: list[float] | None = None   # 대사 줄마다(영상은 장마다) 시작 초
+    slide_count: int | None = None         # 슬라이드·영상 — 장 수(그림은 GET /studio/{id}/slides/{n})
+    slides: list[dict] | None = None       # 장 구성(배치·제목·글머리·내레이션)
+    assets: list[str] = []                 # 내려받기 파일: deck.pdf · deck.pptx · video.mp4
 
 
 class AdminUsersOut(BaseModel):
@@ -1508,6 +1578,8 @@ class QuizItemOut(BaseModel):
     choices: list[str]
     answer_index: int
     explanation: str
+    rationales: list[str] = []       # 보기마다 맞고 틀린 이유(0041) — 예전 문항은 빈 목록
+    hint: str | None = None
     source_id: UUID
     page: int | None = None          # 1-기준 원문 쪽(PDF만)
     reused: bool = False

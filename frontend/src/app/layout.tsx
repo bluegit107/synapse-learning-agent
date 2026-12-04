@@ -6,6 +6,7 @@ import { ProcessingProvider } from "@/lib/processing";
 import { RecorderProvider } from "@/lib/recorder";
 import { RecorderPip } from "@/components/app/recorder-pip";
 import { THEME_BOOT } from "@/lib/theme";
+import "katex/dist/katex.min.css";   // 퀴즈·카드·스튜디오 글 속 수식(components/math-text)
 import "./globals.css";
 
 export const metadata: Metadata = {
